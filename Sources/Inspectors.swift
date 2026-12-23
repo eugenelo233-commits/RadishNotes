@@ -104,21 +104,59 @@ struct PaperSettingsView: View {
 
 struct InteractionSettingsView:View {
     @ObservedObject var shortcut:GlobalShortcut
+    @AppStorage("desktopStyle",store:AppPreferences.defaults) var style="paper"
+    @AppStorage("catBreed",store:AppPreferences.defaults) var breed=CatBreed.ragdoll.rawValue
+    @AppStorage("companionCat",store:AppPreferences.defaults) var cat=false
+    @AppStorage("dailyLimited",store:AppPreferences.defaults) var limited=false
+    @AppStorage("dailyLimit",store:AppPreferences.defaults) var limit=9
+    @AppStorage("widgetFront",store:AppPreferences.defaults) var widgetFront=false
     @AppStorage("paperPhysics",store:AppPreferences.defaults) var physics=false
     @AppStorage("paperDragDamping",store:AppPreferences.defaults) var damping=PaperMotionTuning.defaultDamping
     @AppStorage("globalNewNote",store:AppPreferences.defaults) var global=true
     @AppStorage("globalShortcutChoice",store:AppPreferences.defaults) var combination=0
+    @AppStorage("notesOnAllDesktops",store:AppPreferences.defaults) var allDesktops=false
+    @AppStorage("shiftReturnListKind",store:AppPreferences.defaults) var shiftReturnList="bullet"
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
+            Picker("桌面风格",selection:$style){Text("纸质拟真").tag("paper");Text("十二生肖碰碰车").tag("zodiac")}.pickerStyle(.segmented)
+            Toggle("陪伴猫咪",isOn:$cat)
+            if cat {
+                Picker("猫咪",selection:$breed){ForEach(CatBreed.allCases,id:\.rawValue){Text($0.title).tag($0.rawValue)}}.pickerStyle(.segmented)
+                HStack(spacing:10) {
+                    if let portrait=CompanionArt.image(breed+"-awake") {
+                        Image(nsImage:portrait).resizable().scaledToFit().frame(width:41,height:37).accessibilityHidden(true)
+                    }
+                    Text(style == "zodiac" ? "猫咪会串门拍一下生肖。把鼠标靠近猫咪，也能逗它出爪。" : "靠近猫咪，它会在原处挥爪。歇一会儿，它会自己去另一张纸上散步。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if style=="zodiac" {
+                Text("靠近车头看它吐槽。离截止还有 3 小时会着急，最后 30 分钟会急红脸。右侧显示剩余小时和分钟。").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            Toggle("今日有数",isOn:$limited)
+            if limited {Button("查看今日份额明细"){(NSApp.delegate as? AppDelegate)?.showUsage()};Stepper("每日上限 · \(limit) 张",value:$limit,in:1...99)}
+            Text("桌面显示").font(.title2)
+            Toggle("尝试显示在桌面小组件前",isOn:$widgetFront)
+            Toggle("跨桌面显示便签",isOn:$allDesktops)
+            Text("默认关闭。开启后，同一张便签出现在各个普通桌面，文字与摆放保持一致；不会自动置顶。关闭后恢复单桌面显示。全屏应用空间不主动覆盖。").font(.caption).foregroundStyle(.secondary)
+            Text("找不到清单？点击菜单栏的“查看桌面便签”，按内容查找并前往原纸。").font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Text("快速写清单").font(.title2)
+            Picker("Shift＋回车",selection:$shiftReturnList) {
+                Text("无序列表（圆点）").tag("bullet")
+                Text("有序列表（编号）").tag("ordered")
+                Text("待办清单（方框）").tag("task")
+            }.accessibilityLabel("Shift＋回车生成的清单")
+            Text("默认换行并开始圆点列表。设置立即生效；普通回车仍继续当前清单，空项再回车退出。").font(.caption).foregroundStyle(.secondary)
+            Divider()
             Text("让纸条动起来").font(.title2)
-            Toggle("物理互动：惯性滑动＋纸条碰撞",isOn:$physics)
+            Text("生肖模式拖动时启用碰撞").font(.callout)
             Text("拖上沿时带一点跟手延迟，松手可滑行；碰到其他纸条时相互弹开。不会拆开原先重叠的纸堆，停止后保存最终位置。").font(.callout).foregroundStyle(.secondary)
             VStack(alignment:.leading,spacing:8) {
                 HStack {Text("拖动阻尼");Spacer();Text("\(Int(damping*100))%").monospacedDigit();Button("恢复轻盈默认") {damping=PaperMotionTuning.defaultDamping}.buttonStyle(.borderless)}
                 Slider(value:$damping,in:0...1,step:0.05).accessibilityLabel("拖动阻尼")
                 HStack {Text("轻盈 · 易甩动");Spacer();Text("稳重 · 易停住")}.font(.caption).foregroundStyle(.secondary)
                 Text("默认 20%。调低会更跟手、松手滑得更远；调高更稳、更快停下。停住鼠标再松手，可精确摆放。").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            }.disabled(!physics)
+            }.disabled(style != "zodiac")
             Text("只影响纸条之间的互动，不推动其他应用。减少动态效果开启时，自动使用普通拖动。").font(.caption).foregroundStyle(.secondary)
             Divider()
             Text("随时添一张").font(.title3)
@@ -136,8 +174,8 @@ struct SettingsView:View {
     var body:some View {
         TabView {
             ScrollView { PaperSettingsView() }.tabItem{Text("纸张与笔迹")}
-            InteractionSettingsView(shortcut:shortcut).tabItem{Text("交互与快捷键")}
-            FocusSettingsView(focus:focus).tabItem{Text("番茄伙伴")}
+            ScrollView { InteractionSettingsView(shortcut:shortcut) }.tabItem{Text("交互与快捷键")}
+            FocusSettingsView(focus:focus).tabItem{Text("番茄专注")}
         }.padding(10).frame(width:500,height:610)
     }
 }

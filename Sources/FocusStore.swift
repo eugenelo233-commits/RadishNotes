@@ -6,12 +6,13 @@ final class FocusStore:NSObject,ObservableObject {
     @Published var state=FocusState()
     @Published var remaining:Double=1500
     @Published var message="我是小萝卜，陪你把一件事做好。"
-    @Published var warning=false
-    @Published var status="开始专注后，才会检查学习名单。"
-    @Published var error:String?
+    @Published var warning=false {didSet {if warning != oldValue {onTick?()}}}
+    @Published var status="开始专注后，才会检查学习名单。" {didSet {if status != oldValue {onTick?()}}}
+    @Published var error:String? {didSet {if error != oldValue {onTick?()}}}
     @Published var edgeStatus="仅识别当前域名，不读取网页正文"
-    @Published var petTapped=false
     private let directory:URL
+    private var uptimeEnd:TimeInterval?
+    private var elapsedRemaining:Double { uptimeEnd.map {max(0,$0-ProcessInfo.processInfo.systemUptime)} ?? state.remaining }
     private var timer:Timer?
     private var tracker=DistractionTracker()
     private var temporary=Set<String>()
@@ -27,7 +28,7 @@ final class FocusStore:NSObject,ObservableObject {
     var onIdle:(()->Void)?
     private var warningToken:UUID?
     private var submittedWarning:UUID?
-    var onShow:(()->Void)?
+    var onTick:(()->Void)?
     var onChange:(()->Void)?
     init(directory:URL) {
         self.directory=directory;super.init()
@@ -37,6 +38,9 @@ final class FocusStore:NSObject,ObservableObject {
                 let loaded=try JSONDecoder().decode(FocusState.self,from:Data(contentsOf:file))
                 guard loaded.valid else { throw NSError(domain:"Focus",code:1,userInfo:[NSLocalizedDescriptionKey:"番茄钟数据版本或字段无效，原文件已保留。"] ) }
                 state=loaded
+                if state.phase != .focus && state.owner==nil {
+                    state.restNoteID=state.records?.last(where:{$0.full})?.note
+                }
                 if state.running { state.running=false;state.endAt=nil;message="上次计时已暂停，准备好后继续。" }
             } catch { blocked=true;self.error=error.localizedDescription }
         }
@@ -58,43 +62,98 @@ final class FocusStore:NSObject,ObservableObject {
         } catch { self.error="番茄钟尚未保存：\(error.localizedDescription)";return false }
     }
     @discardableResult func change(_ body:(inout FocusState)->Void)->Bool {
-        var next=state;body(&next);if next.running { next.remaining=next.remaining(at:Date()) };guard next.valid,save(next) else { return false };state=next;remaining=state.remaining(at:Date());onChange?();return true
+        var next=state
+        if next.running { next.endAt=Date().addingTimeInterval(elapsedRemaining) }
+        body(&next)
+        if next.running { next.remaining=next.remaining(at:Date()) }
+        guard next.valid,save(next) else {return false}
+        state=next;uptimeEnd=next.running ? ProcessInfo.processInfo.systemUptime+next.remaining:nil
+        remaining=next.remaining(at:Date());onChange?();return true
+    }
+    func sanitizedForHistoryCleanup()->FocusState? {
+        guard !blocked else{return nil}
+        var current=state;current.records=[]
+        if current.running {current.remaining=elapsedRemaining;current.endAt=Date().addingTimeInterval(current.remaining)}
+        return current
+    }
+    func startTask(_ id:UUID,minutes:Int,rounds:Int=1) {
+        guard (1...120).contains(minutes),FocusRounds.range.contains(rounds),
+              change({$0.beginTask(id,minutes:minutes,rounds:rounds,at:Date())}) else{return}
+        temporary.removeAll()
+        startClock()
+    }
+    func restartRound() {
+        guard state.phase == .focus,state.taskID != nil,change({$0.restartRound(at:Date())}) else{return}
+        transitionClock()
+    }
+    func nextRound() {
+        guard state.betweenRounds,change({$0.advanceRound(at:Date())}) else{return}
+        transitionClock()
+    }
+    func endTask() {
+        guard state.owner != nil || state.phase != .focus,
+              change({$0.closeSession(at:Date())}) else{return}
+        timer?.invalidate();timer=nil;temporary.removeAll();clearWarning()
+        status="本段已结束。";syncNotifications()
     }
     func toggle() {
         if state.running { pause();return }
-        guard change({$0.start(at:Date())}) else { return }
-        message=state.phase == .focus ? "出发！这段时间只做好眼前这一件。" : "伸个懒腰，眼睛也休息一下。"
-        tracker.clear();warning=false;lastCheckpoint=Date()
-        timer?.invalidate();timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){ [weak self] _ in self?.tick() };timer?.tolerance=0.15
-        if state.systemReminders {
+        if state.readyForNext,let id=state.restNoteID {startTask(id,minutes:25);return}
+        guard state.phase != .focus || state.taskID != nil else{return}
+        guard change({$0.start(at:Date())}) else {return}
+        startClock()
+    }
+    private func startClock(requestPermission:Bool=true) {
+        clearWarning();lastCheckpoint=Date()
+        status=state.phase == .focus ? (state.monitor ? "专注中，正在检查学习名单。":"名单提醒已关闭。") :
+            (state.betweenRounds ? "休息后自动开始下一轮。":"休息时间，不检查应用。")
+        timer?.invalidate()
+        let beat=Timer(timeInterval:1,repeats:true){[weak self] _ in self?.tick()}
+        beat.tolerance=0.08;timer=beat;RunLoop.main.add(beat,forMode:.common)
+        if requestPermission && state.systemReminders {
             UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound]) { _,_ in DispatchQueue.main.async { self.syncNotifications() } }
         }
         syncNotifications();observeFront(force:true);RuntimeEvidence.focusEvent(self,"started")
     }
     func pause() {
         guard state.running else { return }
-        guard change({$0.pause(at:Date())}) else { return }
+        // Sleep and quit can race the timer's final beat. Settle that beat
+        // first so a restored zero-second interval cannot run twice.
+        let session=state.sessionID
+        guard change({value in
+            let now=Date()
+            _=value.finishIfDue(at:now)
+            if value.running {value.pause(at:now)}
+        }) else { return }
+        if session != state.sessionID {temporary.removeAll()}
         timer?.invalidate();timer=nil;clearWarning();status="计时暂停，不检查学习名单。";message="小萝卜替你守着，准备好再继续。";syncNotifications();RuntimeEvidence.focusEvent(self,"paused")
     }
     @objc func suspend() { pause() }
-    func reset() {
-        guard change({$0.reset()}) else { return };timer?.invalidate();timer=nil;clearWarning();temporary.removeAll();status="本轮已重置。";message="重新整理一下，再开始也没关系。";syncNotifications()
-    }
-    func skipBreak() { guard !state.running,state.phase != .focus else { return };_ = change{$0.phase = .focus;$0.reset()};message="准备下一颗番茄。" }
-    func tick() {
-        let now=Date();remaining=state.remaining(at:now)
-        if remaining<=0 {
-            let wasFocus=state.phase == .focus
-            guard change({$0.finishIfDue(at:now)}) else { pause();return }
-            timer?.invalidate();timer=nil;clearWarning();temporary.removeAll()
-            message=wasFocus ? "长出一颗番茄！摸摸我，休息一下吧。" : "休息好了，下一件事慢慢来。"
-            status=wasFocus ? "这一轮已完成，休息由你开始。" : "准备好后开始下一轮。";syncNotifications();RuntimeEvidence.focusEvent(self,"finished");return
+    private func transitionClock() {
+        temporary.removeAll()
+        if state.running {
+            startClock(requestPermission:false)
+        } else {
+            timer?.invalidate();timer=nil;clearWarning()
+            status=state.readyForNext ? "休息结束，可以开始新的专注。" : "专注已完成，可以休息或收起计时条。"
+            message=status
+            syncNotifications()
         }
+    }
+    func tick() {
+        guard state.running else{return}
+        let now=Date();remaining=elapsedRemaining
+        if remaining<=0 {
+            guard change({$0.endAt=now;$0.finishIfDue(at:now)}) else {return}
+            transitionClock()
+            RuntimeEvidence.focusEvent(self,"finished");return
+        }
+        onTick?()
         if now.timeIntervalSince(lastCheckpoint)>=15 {
             var checkpoint=state;checkpoint.remaining=remaining
             if save(checkpoint) { lastCheckpoint=now }
         }
-        guard state.phase == .focus,state.monitor else { status=state.phase == .focus ? "名单提醒已关闭。" : "休息时间，不检查应用。";return }
+        guard state.phase == .focus,state.monitor else {return}
         observeFront(force:false)
         if tracker.shouldWarn(at:now,grace:state.graceSeconds) {
             warning=true;message="咦，离开学习名单一会儿了。我们回来继续吧？";warningToken=UUID();syncNotifications();RuntimeEvidence.focusEvent(self,"warning")
@@ -104,16 +163,17 @@ final class FocusStore:NSObject,ObservableObject {
     func observeFront(force:Bool) {
         guard state.running,state.phase == .focus,state.monitor,let app=NSWorkspace.shared.frontmostApplication,let id=app.bundleIdentifier else { return }
         if id=="local.radishnotes.mac" {
-            if !warning { tracker.update(.unknown("正在调整伙伴"),at:Date());status="正在调整伙伴，暂不判断分心。" }
+            if !warning { tracker.update(.unknown("正在使用便签"),at:Date());status="正在使用便签，暂不判断分心。" }
             return
         }
         let name=app.localizedName ?? id
         if id=="com.microsoft.edgemac",state.edgeSites {
             if force { accept(.unknown("正在识别 Edge 网站…"),key:id) }
             if force || Date().timeIntervalSince(lastEdgeRead)>=4 {
+                let session=state.sessionID
                 lastEdgeRead=Date()
                 edge.read { [weak self] host,error in
-                    guard let self,self.state.running,self.state.monitor,self.state.edgeSites,NSWorkspace.shared.frontmostApplication?.bundleIdentifier==id else { return }
+                    guard let self,self.state.sessionID==session,self.state.running,self.state.phase == .focus,self.state.monitor,self.state.edgeSites,NSWorkspace.shared.frontmostApplication?.bundleIdentifier==id else { return }
                     self.edgeStatus=error ?? "已识别网站：\(host ?? "未知")"
                     self.accept(StudyRules.evaluate(appID:id,name:name,edgeHost:host,edgeError:error,state:self.state,temporary:self.temporary),key:host ?? id)
                 }
@@ -139,14 +199,12 @@ final class FocusStore:NSObject,ObservableObject {
     func allowThisSession() {
         guard let key=outsideKey else { return };temporary.insert(key);clearWarning();message="本轮放行 \(outsideName ?? "这个应用")。课程视频也可以安心看。";status="本轮临时放行，不修改永久名单。";RuntimeEvidence.focusEvent(self,"temporary-allowed")
     }
-    func pet() {
-        petTapped=true
-        if warning { message="摸到啦！如果是在学习，点“本轮放行”告诉我。" }
-        else { message=state.running ? "收到摸摸！我陪你再认真一小会儿。" : state.tomatoes>0 ? "今天已经收获 \(state.tomatoes) 颗番茄啦。" : "摸摸充电完毕，准备一起开始！" }
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.5){[weak self] in self?.petTapped=false}
-    }
     func checkEdge() { edgeStatus="等待 Edge 自动化授权…";edge.read { [weak self] host,error in self?.edgeStatus=error ?? "识别成功：\(host ?? "无网页")" } }
-    func updateMonitor() { clearWarning();lastEdgeRead = .distantPast;observeFront(force:true);syncNotifications() }
+    func updateMonitor() {
+        clearWarning();lastEdgeRead = .distantPast
+        if state.running && state.phase == .focus && !state.monitor {status="名单提醒已关闭。"}
+        observeFront(force:true);syncNotifications()
+    }
     func addApp(url:URL) {
         guard let bundle=Bundle(url:url),let id=bundle.bundleIdentifier else { return }
         let name=bundle.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? bundle.object(forInfoDictionaryKey:"CFBundleName") as? String ?? url.deletingPathExtension().lastPathComponent
@@ -168,13 +226,23 @@ final class FocusStore:NSObject,ObservableObject {
                 if permitted,let end,end>Date() {
                     let fingerprint="\(snapshot.sessionID)|\(Int64(end.timeIntervalSince1970))"
                     if !pending.contains(where:{$0.identifier=="radishFocus.timer" && $0.content.userInfo["fingerprint"] as? String==fingerprint}) {
-                        let content=UNMutableNotificationContent();content.title=snapshot.phase == .focus ? "小萝卜：这一轮完成啦" : "小萝卜：休息结束啦";content.body="回到番茄伙伴，决定接下来做什么。";content.userInfo=["kind":"focus","fingerprint":fingerprint]
+                        let content=UNMutableNotificationContent()
+                        content.title=snapshot.phase == .focus ? "这一轮专注完成了" : "休息结束了"
+                        content.body="回到当前便签，选择下一步。"
+                        if let plan=snapshot.rounds {
+                            if snapshot.betweenRounds {
+                                content.body="正在进行第 \(plan.current+1)/\(plan.total) 轮专注。"
+                            } else if snapshot.phase == .focus {
+                                content.body=plan.current<plan.total ? "第 \(plan.progress) 轮完成，休息后自动继续。" : "\(plan.total) 轮全部完成。任务由你决定是否勾选。"
+                            }
+                        }
+                        content.userInfo=["kind":"focus","fingerprint":fingerprint]
                         let trigger=UNTimeIntervalNotificationTrigger(timeInterval:max(1,end.timeIntervalSinceNow),repeats:false)
                         try? await center.add(UNNotificationRequest(identifier:"radishFocus.timer",content:content,trigger:trigger))
                     }
                 }
                 if permitted,let token,token != submittedWarning,generation==notificationGeneration {
-                    let content=UNMutableNotificationContent();content.title="小萝卜等你回来";content.body="离开学习名单一会儿了。如果正在看课程，可以在伙伴中选择本轮放行。";content.userInfo=["kind":"focus"]
+                    let content=UNMutableNotificationContent();content.title="小萝卜等你回来";content.body="离开学习名单一会儿了。如果正在看课程，可以在便签计时条中选择本轮放行。";content.userInfo=["kind":"focus"]
                     try? await center.add(UNNotificationRequest(identifier:"radishFocus.distraction",content:content,trigger:UNTimeIntervalNotificationTrigger(timeInterval:1,repeats:false)));submittedWarning=token
                 }
                 if generation==notificationGeneration { break }

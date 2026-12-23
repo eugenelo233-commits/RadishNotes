@@ -46,16 +46,23 @@ final class UndoToast: NSObject {
     var window: ToastPanel?
     var work: DispatchWorkItem?
     var undo:(()->Void)?
-    init(frame:NSRect,action:@escaping()->Void) {
+    init(frame:NSRect,label message:String="已撕下",action:(()->Void)?=nil) {
         super.init();undo=action
-        var r=NSRect(x:frame.midX-125,y:frame.minY+10,width:250,height:38)
+        let label=NSTextField(labelWithString:message);label.font = .systemFont(ofSize:13)
+        let width=max(190,ceil(label.intrinsicContentSize.width)+(action==nil ? 30:106))
+        var r=NSRect(x:frame.midX-width/2,y:frame.minY+10,width:width,height:38)
         if let screen=ScreenLayout.frames.first(where:{$0.intersects(frame)}) { r.origin.x=min(max(r.minX,screen.minX),screen.maxX-r.width);r.origin.y=min(max(r.minY,screen.minY),screen.maxY-r.height) }
         let p=ToastPanel(contentRect:r,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.backgroundColor=NSColor(hex:0xF6F0E4);p.isOpaque=true;p.hasShadow=true;p.level = .floating;p.hidesOnDeactivate=false;p.isReleasedWhenClosed=false
-        p.collectionBehavior=[.stationary,.fullScreenNone,.ignoresCycle]
-        let label=NSTextField(labelWithString:"已撕下");label.font = .systemFont(ofSize:13);label.frame=NSRect(x:14,y:11,width:120,height:19)
-        let button=FirstClickButton(title:"撤销",target:self,action:#selector(restore));button.bezelStyle = .rounded;button.frame=NSRect(x:170,y:5,width:66,height:28)
-        p.contentView?.appearance=NSAppearance(named:.aqua);p.contentView?.addSubview(label);p.contentView?.addSubview(button);p.orderFront(nil);window=p
+        p.collectionBehavior=[.stationary,.fullScreenAuxiliary,.canJoinAllApplications,.ignoresCycle,.moveToActiveSpace]
+        label.frame=NSRect(x:14,y:11,width:width-(action==nil ? 28:104),height:19)
+        p.contentView?.appearance=NSAppearance(named:.aqua);p.contentView?.addSubview(label)
+        if action != nil {
+            let button=FirstClickButton(title:"撤销",target:self,action:#selector(restore));button.bezelStyle = .rounded
+            button.frame=NSRect(x:width-80,y:5,width:66,height:28);p.contentView?.addSubview(button)
+        }
+        p.ignoresMouseEvents=DeskDemo.backgroundOnly
+        p.orderFront(nil);window=p
         if let image=RuntimeEvidence.image(p.contentView!) { RuntimeEvidence.save(image,name:"undo-toast") }
         let job=DispatchWorkItem { [weak self] in self?.close() };work=job;DispatchQueue.main.asyncAfter(deadline:.now()+PaperDesign.undoTime,execute:job)
     }

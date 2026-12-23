@@ -81,4 +81,114 @@ PASS 79: Warn once per excursion after grace
 PASS 80: Returning to study clears the excursion
 PASS 81: Unknown browser state never causes a warning
 PASS 82: Focus preferences and session state round trip
-ALL 82 CHECKS PASSED
+PASS 83: Recognize ordered markers
+PASS 84: Recognize bullets and checked tasks
+PASS 85: Keep decimals and ordinary prose unchanged
+PASS 86: Create task in an empty note
+PASS 87: Convert selected lines without changing title
+PASS 88: Selection ending at next line start leaves next line alone
+PASS 89: Changing list mode replaces rather than duplicates markers
+PASS 90: Applying task mode preserves checked state
+PASS 91: Return to ordinary text without losing content
+PASS 92: UTF16 cursor survives emoji and mixed Chinese
+PASS 93: Return after completed item creates unchecked task
+PASS 94: Return continues bullet list
+PASS 95: Return handles two-digit numbering
+PASS 96: Insert ordered item and renumber following items
+PASS 97: Return replaces selection and preserves trailing content
+PASS 98: Empty task Return exits list without extra blank line
+PASS 99: Whitespace-only ordered item exits
+PASS 100: Return before marker follows native text behavior
+PASS 101: Cross-paragraph replacement stays native
+PASS 102: Backspace at item start removes whole marker
+PASS 103: Normal character deletion stays native
+PASS 104: Toggle task checkmark
+PASS 105: Toggle completed task back
+PASS 106: Bullets are not checkboxes
+PASS 107: Preserve pasted CRLF line endings
+PASS 108: Blank lines separate numbered sections
+PASS 109: Lists are three points smaller with readable minimum
+PASS 110: Reject invalid selection without mutation
+PASS 111: Lists and checkmarks persist in existing plain-text note schema
+PASS 112: Shift Return defaults and invalid preferences resolve to bullets
+PASS 113: Shift Return reads both alternative preferences
+PASS 114: Shift Return starts bullet below ordinary title
+PASS 115: Shift Return starts ordered list
+PASS 116: Shift Return starts unchecked task
+PASS 117: Shift Return uses an empty note without extra blank line
+PASS 118: Shift Return uses existing empty paragraph
+PASS 119: Shift Return resets an empty checked task instead of exiting
+PASS 120: Shift Return changes kind only on the new line
+PASS 121: Preferred ordered newline renumbers following items
+PASS 122: Preferred newline preserves emoji and replaces selection
+PASS 123: Preferred newline handles cross-line selection
+PASS 124: Preferred newline rejects invalid selection
+ALL 124 CHECKS PASSED
+PASS 125: Daily allowance includes tucked-away work, excludes blank reserve
+PASS 126: Abandon commits history and keeps daily charge
+PASS 127: Failed result write preserves open task and history
+PASS 128: Clear history preserves active and tucked tasks plus anonymous daily usage
+PASS 129: Clean backup cannot resurrect removed terminal task
+PASS 130: Next day carries only accepted unfinished tasks
+PASS 131: Partial focus excludes paused time
+PASS 132: Settling a session twice does not duplicate history
+V3 DAILY CHECKS PASSED
+PASS 133: Dragged animal tracks pointer directly
+PASS 134: Animal impulse slides one neighbor beyond the old 24 point stop
+PASS 135: Zodiac flick carries hand velocity after release
+PASS 136: Zodiac flick settles on screen
+PASS 137: Seed cleanup crash fixture
+PASS 138: A backup cleanup error blocks recovery and retains clean recovery marker
+PASS 139: Restart resumes interrupted cleanup before loading any old backup
+PASS 140: Natural task timer completion records a full session then offers a break
+PASS 141: Duplicate expiry cannot count the same session again
+ALL 141 MODEL CHECKS PASSED
+PASS 142: Start with a tucked active task during history clearing
+PASS 143: Coordinated cleanup writes focus and note baselines
+PASS 144: Clean focus baseline preserves paused session and contains no finished records: focus.json
+PASS 145: Clean focus baseline preserves paused session and contains no finished records: focus.backup.json
+FINAL 145 MODEL CHECKS PASSED
+PASS 146: Ad hoc length preserves default
+PASS 147: Restart preserves the paused owner and duration
+PASS 148: Switching notes closes only the actual elapsed time
+PASS 149: Offer rest on the exact same note
+PASS 150: Rest can pause on its associated note
+PASS 151: A break never adds work time or auto-starts a round
+PASS 152: Dismissing ready state leaves no active owner
+PASS 153: Switch from running break to maximum work duration
+PASS 154: End exactly on boundary settles the completed round only once
+PASS 155: v1 legacy timer including paused task imports without migration
+PASS 156: Legacy session never opts itself into a repeating timer
+PASS 157: Preset duration is independent of the custom default
+PASS 158: Invalid plan 0 x 2 cannot displace ongoing work
+PASS 159: Invalid plan 121 x 1 cannot displace ongoing work
+PASS 160: Invalid plan 10 x 0 cannot displace ongoing work
+PASS 161: Invalid plan 25 x 100 cannot displace ongoing work
+PASS 162: Reject current round past the end
+PASS 163: Reject an out-of-range plan on disk
+PASS 164: Reject an orphaned repeating timer
+PASS 165: Round one starts its attached break
+PASS 166: Extra tick during break has no side effect
+PASS 167: Paused intermission retains custom duration and next work round
+PASS 168: Resuming an intermission starts round two exactly once
+PASS 169: Restart only resets this round and settles partial effort
+PASS 170: Save and reopen the middle round
+PASS 171: Skipping a break cannot skip work, add work or skip twice
+PASS 172: Stop at exactly three completed rounds
+PASS 173: Late beats do not award extra rounds or count any rest
+PASS 174: Optional rest at end never starts a fourth round
+PASS 175: Fourth cumulative tomato uses the longer rest in a series
+PASS 176: Custom work length survives automatic long break
+PASS 177: Changing notes resets plan, accounting for old work only
+PASS 178: Stopping at boundary clears pending auto-start and counts work once
+PASS 179: Ending a series during rest records no phantom focus
+PASS 180: Write pre-category document
+PASS 181: Old documents load unfiled and omit the new key
+PASS 182: File desktop and archived tasks independently
+PASS 183: Selecting the same category avoids a redundant write
+PASS 184: Single category survives native disk round trip and archive state
+PASS 185: Filing preserves usage, history, text, color and layout
+PASS 186: Search intersects with selected category
+PASS 187: Clear category and include unfiled in All
+PASS 188: A blocked store cannot present an uncommitted category
+FINAL 188 MODEL AND NOTE FOCUS CHECKS PASSED

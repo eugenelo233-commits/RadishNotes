@@ -7,7 +7,36 @@ struct StudyApp:Codable,Identifiable,Equatable {
 enum FocusPhase:String,Codable { case focus,shortBreak,longBreak
     var title:String { self == .focus ? "专注" : self == .shortBreak ? "短休息" : "长休息" }
 }
+// A round advances only when the next work interval starts. During a
+// break the counter still names the work interval that just finished.
+struct FocusRounds:Codable,Equatable {
+    static let range=1...99
+    let total:Int
+    var current=1
+    var valid:Bool { Self.range.contains(total) && current>=1 && current<=total }
+    var progress:String { "\(current)/\(total)" }
+}
 struct FocusState:Codable,Equatable {
+    struct Record:Codable,Equatable { var session:UUID;var note:UUID;var seconds:Double;var ended:Date;var full:Bool }
+    var records:[Record]?
+    var taskID:UUID?
+    // Optional additions preserve existing v1 saves. Rest is attached to a
+    // note for presentation only. It can never be recorded as work.
+    var restNoteID:UUID?
+    var sessionMinutes:Int?
+    var rounds:FocusRounds?
+    var owner:UUID? {taskID ?? restNoteID}
+    var readyForNext:Bool {restNoteID != nil && phase == .focus && taskID == nil}
+    var betweenRounds:Bool {
+        guard phase != .focus,restNoteID != nil,let rounds else{return false}
+        return rounds.current < rounds.total
+    }
+    var waitingForBreak:Bool {phase != .focus && !running && !betweenRounds && remaining>=seconds}
+    var endLabel:String {
+        if waitingForBreak || readyForNext {return "收起计时条"}
+        return (rounds?.total ?? 1)>1 ? "结束本组计时":"结束本段"
+    }
+
     var schemaVersion=1
     var phase=FocusPhase.focus
     var running=false
@@ -29,19 +58,65 @@ struct FocusState:Codable,Equatable {
     var material="cotton"
     var textureSeed:UInt64=31618
     var frame:String?
-    var seconds:Double { Double((phase == .focus ? focusMinutes : phase == .shortBreak ? breakMinutes : longBreakMinutes)*60) }
+    var seconds:Double { Double((phase == .focus ? (sessionMinutes ?? focusMinutes) : phase == .shortBreak ? breakMinutes : longBreakMinutes)*60) }
     func remaining(at now:Date)->Double { running ? max(0,(endAt ?? now).timeIntervalSince(now)) : remaining }
     mutating func start(at now:Date) { guard !running else { return };if remaining<=0 { remaining=seconds };running=true;endAt=now.addingTimeInterval(remaining) }
     mutating func pause(at now:Date) { remaining=remaining(at:now);running=false;endAt=nil }
     mutating func reset() { running=false;endAt=nil;remaining=seconds;sessionID=UUID() }
     @discardableResult mutating func finishIfDue(at now:Date)->Bool {
         guard running,remaining(at:now)<=0 else { return false }
-        if phase == .focus { tomatoes += 1;phase=tomatoes%4==0 ? .longBreak : .shortBreak }
-        else { phase = .focus }
-        running=false;endAt=nil;remaining=seconds;sessionID=UUID();return true
+        if phase == .focus {
+            let completedTask=taskID
+            record(at:now,full:true);restNoteID=completedTask
+            tomatoes += 1;phase=tomatoes%4==0 ? .longBreak : .shortBreak
+            reset()
+            // Only a deliberately selected series continues unattended.
+            // The last break is optional, as it was in the single-round clock.
+            if betweenRounds {start(at:now)}
+        } else if betweenRounds {
+            advanceRound(at:now)
+        } else {
+            phase = .focus;sessionMinutes=nil;rounds=nil;reset()
+        }
+        return true
+    }
+    mutating func advanceRound(at now:Date) {
+        guard betweenRounds,let id=restNoteID else{return}
+        rounds?.current += 1
+        taskID=id;restNoteID=nil;phase = .focus
+        reset();start(at:now)
+    }
+    mutating func restartRound(at now:Date) {
+        guard phase == .focus,let id=taskID else{return}
+        if finishIfDue(at:now) {return}
+        record(at:now,full:false)
+        taskID=id;reset();start(at:now)
+    }
+    mutating func record(at now:Date,full:Bool) {
+        guard let taskID else{return}
+        let elapsed=max(0,seconds-remaining(at:now))
+        if elapsed>0 && !(records ?? []).contains(where:{$0.session==sessionID}) {
+            if records == nil {records=[]};records?.append(Record(session:sessionID,note:taskID,seconds:elapsed,ended:now,full:full))
+        }
+        self.taskID=nil
+    }
+    mutating func closeSession(at date:Date) {
+        if !finishIfDue(at:date) {record(at:date,full:false)}
+        taskID=nil;restNoteID=nil;sessionMinutes=nil;rounds=nil;phase = .focus;reset()
+    }
+    mutating func beginTask(_ id:UUID,minutes:Int,rounds count:Int=1,at date:Date) {
+        guard (1...120).contains(minutes),FocusRounds.range.contains(count) else{return}
+        closeSession(at:date)
+        taskID=id;sessionMinutes=minutes
+        rounds=count>1 ? FocusRounds(total:count):nil
+        remaining=seconds;start(at:date)
     }
     var valid:Bool {
-        schemaVersion==1 && (1...120).contains(focusMinutes) && (1...60).contains(breakMinutes) && (1...60).contains(longBreakMinutes) && remaining.isFinite && remaining>=0 && remaining<=7200 && tomatoes>=0 && (5...300).contains(graceSeconds)
+        if let rounds {
+            guard rounds.valid,sessionMinutes != nil,
+                  phase == .focus ? (taskID != nil && restNoteID == nil) : (restNoteID != nil && taskID == nil) else{return false}
+        }
+        return schemaVersion==1 && (1...120).contains(sessionMinutes ?? focusMinutes) && (1...120).contains(focusMinutes) && (1...60).contains(breakMinutes) && (1...60).contains(longBreakMinutes) && remaining.isFinite && remaining>=0 && remaining<=7200 && tomatoes>=0 && (5...300).contains(graceSeconds)
     }
 }
 enum StudyVerdict:Equatable { case allowed,outside(String),unknown(String) }

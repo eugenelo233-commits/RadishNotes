@@ -44,6 +44,15 @@ enum FontBook {
         if cjk { let fallback = font("wenkai",size:note.fontSize,chinese:true); if supports(text,font:fallback) { return fallback } }
         return .systemFont(ofSize:note.fontSize)
     }
+    static func paragraph(item:ListLine?,size:Double) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = item == nil ? 0 : 2
+        if let item {
+            let marker = item.kind.prefix(item.number)
+            style.headIndent = (marker as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size)]).width + 1
+        }
+        return style
+    }
     static func style(_ storage: NSTextStorage, note: Note, range: NSRange? = nil) {
         let string = storage.string as NSString
         let target = range ?? NSRange(location:0,length:string.length)
@@ -51,10 +60,35 @@ enum FontBook {
         let ink = (Ink(rawValue:note.ink) ?? .charcoal).color.withAlphaComponent(note.completed ? 0.82 : 1)
         storage.beginEditing()
         storage.addAttribute(.foregroundColor,value:ink,range:target)
+        storage.removeAttribute(.strikethroughStyle,range:target)
+        storage.removeAttribute(.strikethroughColor,range:target)
+        var lineOffset = target.location
+        while lineOffset < NSMaxRange(target) {
+            let r = Lists.lineRange(string,at:lineOffset)
+            let item = ListLine.parse(Lists.contents(string,range:r))
+            let size = item == nil ? note.fontSize : Lists.itemSize(note.fontSize)
+            storage.addAttribute(.paragraphStyle,value:paragraph(item:item,size:size),range:r)
+            if item?.checked == true {
+                let body = NSRange(location:r.location+item!.prefixLength,length:max(0,r.length-item!.prefixLength))
+                storage.addAttribute(.strikethroughStyle,value:NSUnderlineStyle.single.rawValue,range:body)
+                storage.addAttribute(.strikethroughColor,value:ink.withAlphaComponent(0.45),range:body)
+            }
+            lineOffset = NSMaxRange(r)
+        }
         var offset = target.location
+        var currentLine = NSRange(location:0,length:0)
+        var currentItem: ListLine?
         while offset < NSMaxRange(target) {
             let r = string.rangeOfComposedCharacterSequence(at:offset)
-            let selected = font(for:string.substring(with:r),note:note)
+            if offset >= NSMaxRange(currentLine) {
+                currentLine = Lists.lineRange(string,at:offset)
+                currentItem = ListLine.parse(Lists.contents(string,range:currentLine))
+            }
+            let item = currentItem
+            var styled = note
+            if item != nil { styled.fontSize = Lists.itemSize(note.fontSize) }
+            let isMarker = item != nil && offset < currentLine.location+item!.prefixLength
+            let selected = isMarker ? NSFont.systemFont(ofSize:styled.fontSize) : font(for:string.substring(with:r),note:styled)
             if (storage.attribute(.font,at:offset,effectiveRange:nil) as? NSFont) != selected { storage.addAttribute(.font,value:selected,range:r) }
             offset = NSMaxRange(r)
         }

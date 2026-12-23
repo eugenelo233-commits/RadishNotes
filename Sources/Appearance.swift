@@ -3,7 +3,7 @@ import QuartzCore
 
 enum PaperDesign {
     static let tearHotspot: CGFloat = 32
-    static let restingCurl: CGFloat = 15
+    static let restingCurl: CGFloat = 23
     static var realistic:Bool { AppPreferences.defaults.string(forKey:"paperAppearance") != "classic" }
     static let fiberOpacity: CGFloat = 0.45
     static let recycledOpacity: CGFloat = 0.44
@@ -23,7 +23,7 @@ final class TextureCache {
     private let cache=NSCache<NSString,NSImage>()
     private init() { cache.countLimit=48;cache.totalCostLimit=32*1024*1024 }
     func image(seed:UInt64,material:String)->NSImage {
-        let key="grain4-\(seed)-\(material)" as NSString
+        let key="grain5-\(seed)-\(material)" as NSString
         if let result=cache.object(forKey:key) { return result }
         let size=512;let cotton=material=="cotton",recycled=material=="recycled"
         var random=PaperRandom(state:seed)
@@ -41,16 +41,16 @@ final class TextureCache {
         for y in 0..<size { for x in 0..<size {
             let i=y*size+x
             let tooth=(fine[i]*0.42 + fine[y*size+(x+1)%size]*0.16 + fine[((y+1)%size)*size+x]*0.16)*(cotton ? 0.55 : recycled ? 0.65 : 0.8)
-            let thread=cotton ? (sin(Double(x)*Double.pi/7)+sin(Double(y)*Double.pi/8))*0.32 : 0
+            let thread=cotton ? (sin(Double(x)*Double.pi/4)+sin(Double(y)*Double.pi/4))*0.074 : 0
             height[i]=tooth+cloud(x,y)*(recycled ? 0.7 : 0.36)+thread
         } }
-        let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:size,pixelsHigh:size,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:size*4,bitsPerPixel:32)!
+        let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:size,pixelsHigh:size,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bitmapFormat:.alphaNonpremultiplied,bytesPerRow:size*4,bitsPerPixel:32)!
         let pixels=rep.bitmapData!
         for y in 0..<size { for x in 0..<size {
             let i=y*size+x
             let light=(height[i]-height[y*size+(x+size-1)%size])*0.8+(height[i]-height[((y+size-1)%size)*size+x])*0.8
             let luminance=light+(cloud(x,y)-0.5)*(recycled ? 0.32 : 0.11)
-            let bright=luminance>0;let alpha=min(0.38,abs(luminance)*(recycled ? 1.2 : cotton ? 1.4 : 0.96))
+            let bright=luminance>0;let alpha=min(0.195,abs(luminance)*(recycled ? 0.61 : cotton ? 0.58 : 0.40))
             let offset=i*4
             pixels[offset]=bright ? 255 : 87;pixels[offset+1]=bright ? 252 : 74;pixels[offset+2]=bright ? 239 : 57;pixels[offset+3]=UInt8(alpha*255)
         } }
@@ -60,11 +60,11 @@ final class TextureCache {
         // Embedded pulp fibers have a dark contact edge and a light upper ridge.
         for _ in 0..<(recycled ? 820 : cotton ? 430 : 580) {
             let x=random.next()*256,y=random.next()*256
-            let length:CGFloat=(recycled ? 1.2 : 2)+random.next()*(recycled ? 7 : 17)
-            let angle=random.next()*CGFloat.pi*2
+            let length:CGFloat=(recycled ? 1.2 : 1.6)+random.next()*(recycled ? 7 : cotton ? 6 : 13)
+            let angle = cotton ? (random.next()>0.5 ? 0:CGFloat.pi/2) : random.next()*CGFloat.pi*2
             let end=NSPoint(x:x+cos(angle)*length,y:y+sin(angle)*length*0.45)
-            let path=NSBezierPath();path.move(to:NSPoint(x:x,y:y));path.line(to:end);path.lineWidth=recycled ? 0.7 : 0.45
-            NSColor(hex:0x77664B).withAlphaComponent(recycled ? 0.25 : 0.19).setStroke();path.stroke()
+            let path=NSBezierPath();path.move(to:NSPoint(x:x,y:y));path.curve(to:end,controlPoint1:CGPoint(x:x+(end.x-x)*0.4,y:y),controlPoint2:CGPoint(x:x+(end.x-x)*0.65,y:end.y));path.lineWidth=recycled ? 0.67 : 0.40
+            NSColor(hex:0x77664B).withAlphaComponent(recycled ? 0.21 : 0.14).setStroke();path.stroke()
             let highlight=path.copy() as! NSBezierPath;let transform=AffineTransform(translationByX:-0.3,byY:0.3);highlight.transform(using:transform)
             NSColor.white.withAlphaComponent(0.32).setStroke();highlight.stroke()
             if recycled && random.next()>0.65 {
@@ -78,7 +78,91 @@ final class PaperView: NSView {
     override var isFlipped: Bool { true }
     var note = Note() { didSet { needsDisplay = true } }
     var now = Date() { didSet { needsDisplay = true } }
-    var lifted = false { didSet { needsDisplay = true } }
+    var playPose:CGFloat=0 {didSet{if oldValue != playPose {needsDisplay=true}}}
+    var projection:CGRect? {didSet{needsDisplay=true}}
+    let cat=CompanionCatView()
+    // A short reply to a paw tap. Never persisted and never alters the deadline.
+    private var tap:DispatchWorkItem?
+    private var release:DispatchWorkItem?
+    private(set) var catEncounter=false {didSet{
+        if oldValue != catEncounter {
+            needsDisplay=true
+            (window?.windowController as? NoteWindowController)?.updateFooter()
+        }
+    }}
+    var inspecting=false {didSet{if oldValue != inspecting && AppPreferences.zodiac {needsDisplay=true}}}
+    var focusTone:FocusTone? {didSet{if oldValue != focusTone {needsDisplay=true}}}
+    var focusDimmed=false {didSet{if oldValue != focusDimmed {needsDisplay=true}}}
+    var mood:DeskMood {
+        DeskMood(note,at:now,catEncounter:catEncounter && !PaperDesign.reduceMotion,
+                 attentive:inspecting || tap != nil)
+    }
+    func cancelEncounter() {
+        tap?.cancel();tap=nil
+        release?.cancel();release=nil
+        catEncounter=false;needsDisplay=true
+    }
+    func exchangeWithDriver() {
+        guard AppPreferences.zodiac,catHere,!cat.isHidden,!PaperDesign.reduceMotion,
+              !lifted,tearProgress==0,note.activeTask else{return}
+        guard tap==nil,release==nil else{return}
+        cat.hop(toward:1)
+        let reply=DispatchWorkItem { [weak self] in
+            guard let self else{return}
+            self.tap=nil
+            guard AppPreferences.zodiac,self.catHere,!self.cat.isHidden,!PaperDesign.reduceMotion,
+                  self.note.activeTask,!self.lifted,self.tearProgress==0 else{return}
+            // The first touch is harmless. Only the second paw gets a reaction.
+            self.cat.hop(toward:1)
+            self.catEncounter=true
+            let stop=DispatchWorkItem { [weak self] in
+                self?.catEncounter=false;self?.release=nil
+            }
+            self.release=stop
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.48,execute:stop)
+        }
+        tap=reply;needsDisplay=true
+        (window?.windowController as? NoteWindowController)?.updateFooter()
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.86,execute:reply)
+    }
+    var catZone:CGRect {
+        if AppPreferences.zodiac {return AnimalPaper.Chassis(paperRect).catSeat}
+        if focusTone != nil {
+            let width=min(62,max(40,bounds.width-176))
+            return CGRect(x:bounds.width-21-width,y:bounds.height-36,width:width,height:31)
+        }
+        let height:CGFloat=bounds.height>=165 ? 54:33
+        let width=min(height*1.55,max(44,bounds.width*0.31))
+        return CGRect(x:bounds.width-23-width,y:bounds.height-height-4,width:width,height:height)
+    }
+    func positionCat() {
+        guard catHere else {return}
+        cat.frame=catZone
+    }
+    func trackCat(_ event:NSEvent) {
+        let point=convert(event.locationInWindow,from:nil)
+        guard catHere,!cat.isHidden else{return}
+        if AppPreferences.zodiac && !catZone.insetBy(dx:-6,dy:-5).contains(point) {
+            cat.rest();return
+        }
+        if AppPreferences.zodiac && (tap != nil || catEncounter || PaperDesign.reduceMotion) {return}
+        let previous=cat.pounces
+        cat.watch(point)
+        if AppPreferences.zodiac && previous != cat.pounces {exchangeWithDriver()}
+    }
+    var catHere=false {didSet{
+        guard oldValue != catHere else {return}
+        if catHere {
+            cat.wantsLayer=true
+            if cat.superview == nil {addSubview(cat)}
+            cat.breed = .selected
+        } else {cancelEncounter();cat.stop()}
+        cat.isHidden = !catHere
+        if catHere {cat.settle()}
+        (window?.windowController as? NoteWindowController)?.layout()
+        positionCat()
+    }}
+    var lifted = false { didSet { if oldValue != lifted {needsDisplay=true} } }
     var tearProgress: CGFloat = 0 { didSet { needsDisplay = true } }
     var tearHovered = false { didSet { needsDisplay = true } }
     var hoverChanged: ((Bool) -> Void)?
@@ -86,88 +170,97 @@ final class PaperView: NSView {
     var paperRect: NSRect { NSRect(x:2,y:2,width:bounds.width-7,height:bounds.height-9) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas(); if let tracking { removeTrackingArea(tracking) }
-        tracking = NSTrackingArea(rect:bounds,options:[.activeAlways,.mouseEnteredAndExited,.inVisibleRect],owner:self)
+        tracking = NSTrackingArea(rect:bounds,options:[.activeAlways,.mouseEnteredAndExited,.mouseMoved,.inVisibleRect],owner:self)
         addTrackingArea(tracking!)
     }
-    override func mouseEntered(with event:NSEvent) { hoverChanged?(true) }
-    override func mouseExited(with event:NSEvent) { hoverChanged?(false) }
-    func shape(_ r: NSRect) -> NSBezierPath {
-        if !PaperDesign.realistic || note.paperStyle == "fiber" { return NSBezierPath(roundedRect:r,xRadius:2,yRadius:2) }
-        let p = NSBezierPath(); var random = PaperRandom(state:note.textureSeed)
-        p.move(to:NSPoint(x:r.minX,y:r.minY))
-        for x in stride(from:r.minX,through:r.maxX,by:7) { p.line(to:NSPoint(x:x,y:r.minY+random.next()*0.6)) }
-        for y in stride(from:r.minY,through:r.maxY,by:7) { p.line(to:NSPoint(x:r.maxX-random.next()*0.75,y:y)) }
-        for x in stride(from:r.maxX,through:r.minX,by:-7) { p.line(to:NSPoint(x:x,y:r.maxY-random.next()*0.65)) }
-        for y in stride(from:r.maxY,through:r.minY,by:-7) { p.line(to:NSPoint(x:r.minX+random.next()*0.65,y:y)) }
-        p.close(); return p
-    }
+    override func mouseEntered(with event:NSEvent) { hoverChanged?(true);trackCat(event) }
+    override func mouseExited(with event:NSEvent) { hoverChanged?(false);cat.rest() }
+    override func mouseMoved(with event:NSEvent) {trackCat(event)}
+    var chromeVisible=false {didSet{if oldValue != chromeVisible && AppPreferences.zodiac {needsDisplay=true}}}
+
     override func draw(_ dirtyRect:NSRect) {
-        let rect = paperRect; guard rect.width > 0 else { return }
-        let recycled = note.paperStyle == "recycled"
-        let age = PaperDesign.aging && note.agingEnabled ? min(1,note.paperAge(at:now)/PaperDesign.maxAge) : 0
-        let userColor=(Paper(rawValue:note.color) ?? .cream).color
-        let materialColor=NSColor(hex:note.paperStyle == "recycled" ? 0xDDCBB0 : note.paperStyle == "cotton" ? 0xEFE9D9 : 0xF7F1DF)
-        let base=PaperDesign.realistic ? materialColor.blended(withFraction:0.40,of:userColor)! : userColor
-        let aged = base.blended(withFraction:age*0.13,of:NSColor(hex:0xCFB78B)) ?? base
-        let shape = self.shape(rect)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow(); shadow.shadowColor = NSColor.black.withAlphaComponent(lifted ? 0.22 : 0.15)
-        shadow.shadowOffset = NSSize(width:lifted ? 3 : 1.5,height:lifted ? -4 : -2)
-        shadow.shadowBlurRadius = lifted ? 7 : 3; shadow.set()
-        aged.setFill(); shape.fill(); NSGraphicsContext.restoreGraphicsState()
-        // Lower edge is farther from the desk than the glued upper edge.
-        let cast = NSBezierPath(); cast.move(to:NSPoint(x:rect.minX+15,y:rect.maxY-3))
-        cast.curve(to:NSPoint(x:rect.maxX-6,y:rect.maxY-1),controlPoint1:NSPoint(x:rect.midX,y:rect.maxY+8),controlPoint2:NSPoint(x:rect.maxX-20,y:rect.maxY+6))
-        cast.line(to:NSPoint(x:rect.maxX-10,y:rect.maxY-6)); cast.close()
-        NSColor.black.withAlphaComponent(lifted ? 0.09 : 0.055).setFill(); cast.fill()
-        aged.setFill(); shape.fill()
-        NSGraphicsContext.saveGraphicsState(); shape.addClip()
-        NSGradient(starting:aged.blended(withFraction:0.08,of:.white)!,ending:aged.blended(withFraction:0.035,of:NSColor(hex:0x7A6950))!)!.draw(in:rect,angle:-45)
-        if PaperDesign.realistic {
-        let texture = TextureCache.shared.image(seed:note.textureSeed,material:note.paperStyle)
-        let strength=AppPreferences.defaults.object(forKey:"textureStrength") as? Double ?? 1.0
-        let opacity=CGFloat(min(1.4,max(0.45,strength)))
-        for y in stride(from:rect.minY,to:rect.maxY,by:256) {
-            for x in stride(from:rect.minX,to:rect.maxX,by:256) { texture.draw(in:NSRect(x:x,y:y,width:256,height:256),from:.zero,operation:.sourceOver,fraction:opacity,respectFlipped:true,hints:nil) }
+        let r=paperRect
+        guard r.width>70,r.height>70 else {return}
+        let stock=PaperDesign.realistic
+        let car=AppPreferences.zodiac
+        let paper=Paper(rawValue:note.color) ?? .cream
+        let age=PaperDesign.aging && note.agingEnabled ? min(1,note.paperAge(at:now)/PaperDesign.maxAge):0
+        let pulp=NSColor(hex:note.paperStyle=="recycled" ? 0xDEC7A5:note.paperStyle=="cotton" ? 0xF2ECE1:0xFCF6E5)
+        let base=stock ? pulp.mix(paper.color,car ? 0.52:0.57) : paper.color
+        let aged=base.mix(NSColor(hex:0xC7A76B),age*0.14)
+        if car {
+            let chassis=AnimalPaper.Chassis(r)
+            let state=mood
+            note.category.drawTab(on:r,car:true,pinned:note.pinned)
+            AnimalPaper.draw(chassis,paper:paper,kind:note.species,mood:state,lifted:lifted,active:chromeVisible,cat:catHere && !cat.isHidden,impact:playPose != 0)
+            Surface.clip(chassis.writingSurface) {
+                drawStock(in:chassis.tray,aged:aged,age:age,realistic:stock,car:true)
+            }
+            if tearProgress==0 {focusTone?.trace(Surface.round(chassis.outer.insetBy(dx:1.5,dy:1.5),12))}
+            AnimalPaper.finish(chassis,kind:note.species,mood:state,play:playPose)
+            if note.pinned {Stationery.pin(at:CGPoint(x:16,y:15))}
+            if tearHovered || tearProgress>0 {
+                Stationery.fold(chassis.tray,size:min(chassis.tray.height*0.82,17+tearProgress*65),base:aged)
+            }
+        } else {
+            let curl=min(min(r.width*0.48,r.height*0.60),(stock ? PaperDesign.restingCurl:16)+(tearHovered ? 4:0)+tearProgress*70)
+            let cut=Stationery.shape(r,material:note.paperStyle,seed:note.textureSeed,curl:curl,realistic:stock)
+            Stationery.edges(cut,base:aged,lifted:lifted,stock:stock)
+            Surface.clip(cut) {
+                drawStock(in:r,aged:aged,age:age,realistic:stock,car:false)
+                if let projection {
+                    Surface.cast(Surface.round(projection,4),color:.black.opacity(0.36),blur:8,dx:3,dy:3,fill:.black.opacity(0.12))
+                }
+            }
+            Surface.line(cut,.white.opacity(0.67),0.64)
+            if tearProgress==0 {Surface.clip(cut) {focusTone?.trace(cut)}}
+            Stationery.fold(r,size:curl,base:aged)
+            if note.pinned {Stationery.pin(at:CGPoint(x:46,y:12))}
+            else if stock {Stationery.tape(r,seed:note.textureSeed,material:note.paperStyle)}
+            note.category.drawTab(on:r,car:false,pinned:note.pinned)
         }
+        if focusDimmed {
+            // Shade only the pixels drawn by the stationery, including the
+            // die-cut portrait. Never darken the desk or change window alpha,
+            // text, controls, pointer handling, or the stored stock color.
+            NSColor(hex:0x17202A).opacity(0.235).setFill()
+            bounds.fill(using:.sourceAtop)
         }
-        // Quiet adhesive strip and warm edge aging; never fade the ink.
-        NSGradient(starting:NSColor.white.withAlphaComponent(0.13),ending:.clear)!.draw(in:NSRect(x:rect.minX,y:rect.minY,width:rect.width,height:25),angle:90)
-        if age > 0 {
-            let edge = NSGradient(starting:NSColor(hex:0x9B6C30).withAlphaComponent(age*0.18),ending:.clear)!
-            edge.draw(in:NSRect(x:rect.minX,y:rect.minY,width:rect.width,height:11),angle:90)
-            edge.draw(in:NSRect(x:rect.minX,y:rect.maxY-15,width:rect.width,height:15),angle:270)
-            if age > 0.4 {
-                let crease = NSBezierPath(); crease.move(to:NSPoint(x:rect.maxX-38,y:rect.minY)); crease.line(to:NSPoint(x:rect.maxX,y:rect.minY+35)); crease.lineWidth = 0.7
-                NSColor(hex:0x8B7553).withAlphaComponent(age*0.14).setStroke(); crease.stroke()
+    }
+
+    private func drawStock(in rect:CGRect,aged:NSColor,age:CGFloat,realistic:Bool,car:Bool) {
+        Stationery.light(rect,base:aged,stock:realistic && !car)
+        if realistic {
+            let texture=TextureCache.shared.image(seed:note.textureSeed,material:note.paperStyle)
+            let strength=AppPreferences.defaults.object(forKey:"textureStrength") as? Double ?? 1
+            let opacity=CGFloat(min(1.4,max(0.45,strength)))*(car ? 0.40:1)
+            for y in stride(from:rect.minY,to:rect.maxY,by:256) {
+                for x in stride(from:rect.minX,to:rect.maxX,by:256) {
+                    texture.draw(in:CGRect(x:x,y:y,width:256,height:256),from:.zero,operation:.sourceOver,fraction:opacity,respectFlipped:true,hints:nil)
+                }
             }
         }
-        let urgency = DeadlineState.evaluate(note,now:now)
-        if urgency == .soon || urgency == .urgent || urgency == .overdue {
-            let red = urgency == .soon ? NSColor(hex:0xC67A35) : NSColor(hex:0xB5483F)
-            NSGradient(starting:red.withAlphaComponent(urgency == .soon ? 0.035 : 0.12),ending:.clear)!.draw(in:NSRect(x:rect.maxX-14,y:rect.minY,width:14,height:rect.height),angle:180)
-            red.withAlphaComponent(urgency == .soon ? 0.22 : 0.5).setStroke(); let e = NSBezierPath(); e.move(to:NSPoint(x:rect.maxX-0.8,y:rect.minY+6)); e.line(to:NSPoint(x:rect.maxX-0.8,y:rect.maxY-8)); e.lineWidth=1.3; e.stroke()
+        if age>0 {
+            let warm=NSColor(hex:0x9B6C30)
+            let top=CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:11)
+            let bottom=CGRect(x:rect.minX,y:rect.maxY-15,width:rect.width,height:15)
+            Surface.linear(NSBezierPath(rect:top),[warm.opacity(age*0.18),warm.opacity(0)])
+            Surface.linear(NSBezierPath(rect:bottom),[warm.opacity(0),warm.opacity(age*0.18)])
+            if age>0.4 {
+                let crease=NSBezierPath()
+                crease.move(to:CGPoint(x:rect.maxX-38,y:rect.minY));crease.line(to:CGPoint(x:rect.maxX,y:rect.minY+35))
+                Surface.line(crease,warm.opacity(age*0.14),0.7)
+            }
         }
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.white.withAlphaComponent(0.48).setStroke(); shape.lineWidth=0.6; shape.stroke()
-        NSColor(hex:0x69583D).withAlphaComponent(recycled ? 0.22 : 0.12).setFill(); NSRect(x:rect.minX+1,y:rect.maxY-1,width:rect.width-2,height:recycled ? 1.2 : 0.65).fill()
-        drawCurl(in:rect,base:aged)
-        if note.pinned { drawPin() }
-    }
-    func drawCurl(in r:NSRect,base:NSColor) {
-        let size = min(min(r.width*0.48,r.height*0.6),PaperDesign.restingCurl + (tearHovered ? 4 : 0) + tearProgress*70)
-        let origin = NSPoint(x:r.minX,y:r.maxY)
-        let fold=NSBezierPath(); fold.move(to:NSPoint(x:origin.x,y:origin.y-size)); fold.curve(to:NSPoint(x:origin.x+size,y:origin.y),controlPoint1:NSPoint(x:origin.x+size*0.25,y:origin.y-size*0.65),controlPoint2:NSPoint(x:origin.x+size*0.62,y:origin.y-size*0.2)); fold.line(to:NSPoint(x:origin.x+size*0.70,y:origin.y-size*0.74)); fold.close()
-        NSGraphicsContext.saveGraphicsState(); let s=NSShadow();s.shadowColor=NSColor.black.withAlphaComponent(0.22);s.shadowOffset=NSSize(width:2,height:-2);s.shadowBlurRadius=3;s.set()
-        base.blended(withFraction:0.18,of:.white)!.setFill();fold.fill();NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting:base.blended(withFraction:0.32,of:.white)!,ending:base.blended(withFraction:0.12,of:NSColor(hex:0x867658))!)!.draw(in:fold,angle:-45)
-        NSColor.white.withAlphaComponent(0.7).setStroke();fold.lineWidth=0.6;fold.stroke()
-    }
-    func drawPin() {
-        let stem=NSBezierPath();stem.move(to:NSPoint(x:47,y:14));stem.line(to:NSPoint(x:51,y:22));stem.lineWidth=1.3;NSColor(hex:0x6B6058).setStroke();stem.stroke()
-        let head=NSBezierPath(ovalIn:NSRect(x:42,y:7,width:10,height:9))
-        NSGraphicsContext.saveGraphicsState();let s=NSShadow();s.shadowColor=NSColor.black.withAlphaComponent(0.22);s.shadowOffset=NSSize(width:2,height:-2);s.shadowBlurRadius=2;s.set();NSColor(hex:0xA65543).setFill();head.fill();NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting:NSColor(hex:0xDD927A),ending:NSColor(hex:0x944939))!.draw(in:head,angle:-45)
-        NSColor.white.withAlphaComponent(0.6).setFill();NSBezierPath(ovalIn:NSRect(x:44,y:8,width:3,height:2)).fill()
+        let urgency=DeadlineState.evaluate(note,now:now)
+        if urgency == .soon || urgency == .urgent || urgency == .overdue {
+            let red=NSColor(hex:urgency == .soon ? 0xC67A35:0xB5483F)
+            let strip=CGRect(x:rect.maxX-14,y:rect.minY,width:14,height:rect.height)
+            Surface.linear(NSBezierPath(rect:strip),[red.opacity(0),red.opacity(urgency == .soon ? 0.05:0.16)],
+                           from:CGPoint(x:strip.minX,y:0),to:CGPoint(x:strip.maxX,y:0))
+            let edge=NSBezierPath()
+            edge.move(to:CGPoint(x:rect.maxX-1,y:rect.minY+6));edge.line(to:CGPoint(x:rect.maxX-1,y:rect.maxY-8))
+            Surface.line(edge,red.opacity(urgency == .soon ? 0.30:0.66),1.5)
+        }
     }
 }

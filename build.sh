@@ -4,6 +4,10 @@ cd "${0:A:h}"
 python3 scripts/fetch-fonts.py --check
 APP="${RADISH_BUILD_APP:-$PWD/萝卜便签.app}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" .build
+# Required art is local. Refuse an incomplete bundle before replacing the executable.
+for icon in driver-{0..11}{,-relaxed,-worried,-angry,-heckled} {ragdoll,ginger,silver}-{awake,blink,startled}; do
+  [[ -s "Resources/Companions/$icon.png" ]] || { print -u2 "Missing mascot $icon"; exit 1; }
+done
 SDK="$(xcrun --show-sdk-path)"
 xcrun swiftc -swift-version 5 -O -sdk "$SDK" -target arm64-apple-macosx14.0 -module-cache-path .build/ModuleCache Sources/*.swift -o "$APP/Contents/MacOS/RadishNotes" -framework AppKit -framework SwiftUI -framework Carbon
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -16,8 +20,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>萝卜便签</string>
 <key>CFBundleIconFile</key><string>Radish</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.1</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.5.8</string>
+<key>CFBundleVersion</key><string>16</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -26,8 +30,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 cp Tools/Radish.icns "$APP/Contents/Resources/Radish.icns"
-cp Resources/paper-rustle.wav "$APP/Contents/Resources/"
+cp Resources/MenuRadish.png Resources/paper-rustle.wav "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/Fonts"
 rsync -a --delete Resources/Fonts/ "$APP/Contents/Resources/Fonts/"
+rsync -a --delete --delete-excluded --exclude='*-poses.png' Resources/Companions/ "$APP/Contents/Resources/Companions/"
 codesign --force --sign - "$APP"
 printf 'Built: %s\n' "$APP"

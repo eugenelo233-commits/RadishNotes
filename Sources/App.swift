@@ -6,34 +6,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let store = NoteStore(directory: ProcessInfo.processInfo.environment["RADISH_DATA_DIR"].map { URL(fileURLWithPath: $0) })
     let scheduler = DeadlineScheduler()
     lazy var physics=PaperPhysics(app:self)
-    lazy var focus=FocusStore(directory:store.directory)
+    lazy var focus:FocusStore = {
+        let timer=FocusStore(directory:store.directory)
+        timer.onChange={ [weak self] in self?.focusDidChange() }
+        timer.onTick={ [weak self] in
+            guard let self,let id=self.focus.state.owner else{return}
+            self.controllers[id]?.refreshFocus()
+        }
+        return timer
+    }()
     let shortcut=GlobalShortcut()
-    var focusWindow:FocusWindow?
+    var previousFocusID:UUID?
+    private(set) var spotlightID:UUID?
+    func syncSpotlight() {
+        let state=focus.state
+        let task=state.running && state.phase == .focus ? state.taskID:nil
+        let target=task.flatMap { id in
+            store.notes.contains{$0.id==id && $0.activeTask && !$0.archived} ? id:nil
+        }
+        guard target != spotlightID else{return}
+        spotlightID=target
+        for (id,c) in controllers {c.paper.focusDimmed=target != nil && target != id}
+    }
     var now: () -> Date = { Date() }
+    var gatherUndo:GatherSnapshot?
+    var gatherToken:UUID?
+    var menuDisplayKey:String?
+    var gatherProblem:String?
+    var catWalkTimer:Timer?
+    var catTrip:CatTrip?
+    var catVisits=[UUID:TimeInterval]()
+    var catHost:UUID?
+    var screenRepair:DispatchWorkItem?
     var timeTimer: Timer?
     var inspectorWindows: [String:NSWindow] = [:]
     var toast: UndoToast?
     var controllers: [UUID: NoteWindowController] = [:]
     var status: NSStatusItem!
     var hidden = false
+    var lastAbandoned:Note?
     var lastArchived: UUID?
     var archiveWindow: NSWindow?
     var settingsWindow: NSWindow?
     var observer: AnyCancellable?
     var errorShown = false
+    override init() {
+        super.init()
+        store.onCategoryChange={ [weak self] id,category in
+            guard let c=self?.controllers[id] else{return}
+            c.paper.note.category=category
+            c.edge.needsDisplay=true
+            c.updateFooter()
+        }
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(DeskDemo.backgroundOnly ? .prohibited:.accessory)
         FontBook.register()
         store.now = { [weak self] in self?.now() ?? Date() }
         scheduler.now = { [weak self] in self?.now() ?? Date() }
-        store.onCommit = { [weak self] notes in self?.scheduler.reconcile(notes) }
+        store.onCommit = { [weak self] notes in
+            guard let self else{return}
+            self.scheduler.reconcile(notes)
+            if let task=self.focus.state.owner,!notes.contains(where:{$0.id==task && $0.activeTask}) { self.focus.endTask() }
+            self.syncSpotlight()
+        }
         scheduler.openNote = { [weak self] id in
             guard let self, let n=self.store.notes.first(where:{$0.id==id}) else { return }
             if n.archived { self.restore(id) } else { if self.hidden { self.toggleVisibility() }; self.controllers[id]?.show(focus:true) }
         }
         shortcut.action={ [weak self] in self?.createNote(nil) }
         scheduler.openFocus={ [weak self] in self?.showFocus() }
-        _ = focus
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(catSpaceChanged),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(catSpaceChanged),name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
         setupMenus()
         do {
             if try !store.load() {
@@ -42,7 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 note.width = 285; note.height = 280
                 store.notes = [note]; store.changed(immediate: true)
             }
-            restoreWindows()
+            if let id=focus.state.owner,!store.notes.contains(where:{$0.id==id && $0.activeTask}) {focus.endTask()}
+            previousFocusID=focus.state.owner
+            restoreWindows();updateCat();Task { @MainActor in await DeskDemo.run(self) }
         } catch {
             let alert = NSAlert(); alert.messageText = "便签数据暂时无法读取"
             alert.informativeText = "原文件已保留，应用已停止写入，避免覆盖你的便签。\n\(error.localizedDescription)\n\n可尝试恢复最近有效备份，或打开数据文件夹。"
@@ -77,12 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if error == nil { self.errorShown = false }
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(rescue), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(scheduleScreenRepair), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
     func restoreWindows() {
         for n in store.notes where !n.archived {
             let c = NoteWindowController(note: n, app: self); controllers[n.id] = c; c.show()
-            c.captureFrame()
+            c.reconcileScreen();c.captureFrame()
         }
         store.flush()
     }
@@ -110,11 +156,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func createNote(_ sender: Any?) {
         guard !store.blocked else { showError("数据读取失败期间不能新建，请先恢复数据。"); return }
         let raw = (sender as? NSMenuItem)?.representedObject as? String ?? AppPreferences.defaults.string(forKey: "defaultShape") ?? "square"
+        if let draft=store.notes.first(where:{$0.draft==true && $0.activeTask && !$0.archived}) {if hidden{toggleVisibility()};controllers[draft.id]?.show(focus:true);return}
+        if AppPreferences.defaults.bool(forKey:"dailyLimited"),store.used>=dailyLimit {showError("今天已经接下 \(store.used) 件事。可以继续处理现有便签，或到设置调整每日上限。");return}
         var n = newNote(shape: Shape(rawValue: raw) ?? .square)
         if sender as? String == "random",!AppPreferences.defaults.bool(forKey:"randomPaper") { randomize(&n) }
-        store.notes.append(n); store.changed(immediate: true)
+        n.draft=true;n.animal=Int.random(in:0..<12)
+        if AppPreferences.zodiac {let scale=Double.random(in:0.96...1.06);n.width *= scale;n.height *= scale}
+        guard store.replaceNotes(store.notes+[n]) else{return}
         if hidden { toggleVisibility() }
-        let c = NoteWindowController(note: n, app: self); controllers[n.id] = c; c.show(focus: true)
+        let c = NoteWindowController(note: n, app: self); controllers[n.id] = c; c.show(focus: true);c.rememberHome();c.settleAnimation("arrival");updateCat()
     }
     func bringForward(_ id: UUID) {
         guard !store.blocked, let index = store.notes.firstIndex(where: { $0.id == id }), index != store.notes.count-1 else { return }
@@ -123,9 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func archive(_ id: UUID) {
         guard !store.blocked else { return }
         physics.stop()
+        if let n=store.notes.first(where:{$0.id==id}),n.draft==true,n.text.isEmpty,n.dueAt==nil {
+            guard controllers[id]?.prepareTear()==true,store.replaceNotes(store.notes.filter{$0.id != id}) else{return}
+            controllers.removeValue(forKey:id)?.window?.orderOut(nil);return
+        }
         guard controllers[id]?.prepareTear() != false, store.transaction(id, { $0.archived = true }) else { return }
         controllers[id]?.window?.orderOut(nil)
-        controllers.removeValue(forKey: id)
+        controllers.removeValue(forKey: id);updateCat()
         lastArchived = id
     }
     func restore(_ id: UUID) {
@@ -133,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard store.transaction(id, { $0.archived = false; $0.frame = ScreenLayout.fit($0.frame, in: ScreenLayout.frames) }) else { return }
         if hidden { toggleVisibility() }
         let updated = store.notes.first { $0.id == id }!
-        let c = NoteWindowController(note: updated, app: self); controllers[id] = c; c.show(focus: true)
+        let c = NoteWindowController(note: updated, app: self); controllers[id] = c; c.show(focus: true);updateCat()
         if lastArchived == id { lastArchived = nil }
     }
     @objc func undoArchive() { if let id = lastArchived { restore(id) } }
@@ -142,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { NSApp.keyWindow?.close() }
     }
     @objc func toggleVisibility() {
+        endGatherPreview()
         physics.stop()
         hidden.toggle()
         // Use persisted back-to-front order; dictionary iteration would shuffle overlaps.
@@ -149,12 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let c = controllers[note.id] else { continue }
             if hidden { c.window?.orderOut(nil) } else { c.show() }
         }
+        updateCat()
     }
     @objc func rescue() {
         physics.stop()
         for c in controllers.values {
             if let w = c.window {
-                let fitted = ScreenLayout.fit(w.frame, in: ScreenLayout.frames)
+                let fitted = ScreenLayout.fit(w.frame, in: ScreenLayout.frames,minimum:c.editableMinimum)
                 if w.frame != fitted { w.setFrame(fitted, display: true); c.captureFrame() }
             }
         }
@@ -164,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if archiveWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 490), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             w.level = .modalPanel;w.hidesOnDeactivate=true; w.title = "收好的纸条"; w.isReleasedWhenClosed = false; w.minSize = NSSize(width: 340, height: 300)
-            w.contentView = NSHostingView(rootView: ArchiveView(store: store, restore: { [weak self] in self?.restore($0) }))
+            w.contentView = NSHostingView(rootView: DeskManager(app:self,store:store))
             w.center(); archiveWindow = w
         }
         NSApp.activate(ignoringOtherApps: true); archiveWindow?.makeKeyAndOrderFront(nil)
@@ -215,18 +271,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i.representedObject = n.id.uuidString; menu.addItem(i)
         }
         menu.addItem(.separator())
-        menu.addItem(item("番茄伙伴…",#selector(showFocus),key:"P"))
+        addFocusMenu(to:menu)
         menu.addItem(item("归档…", #selector(showArchive), key: "A"))
         menu.addItem(item("撤销上次归档", #selector(undoArchive)))
         let tearUndo=item("撤销上次撕纸",#selector(undoTear));tearUndo.isEnabled=store.canUndoTear;menu.addItem(tearUndo)
         menu.addItem(item(hidden ? "显示全部便签" : "隐藏全部便签", #selector(toggleVisibility), key: "H"))
         menu.addItem(item("设置…", #selector(showSettings)))
-        if RuntimeEvidence.folder != nil { menu.addItem(item("导出运行验收快照",#selector(captureEvidence)));menu.addItem(item("验收：90 秒后提醒",#selector(testReminder))) }
+        if RuntimeEvidence.folder != nil {menu.addItem(item("验收：使用已启用的拼音",#selector(testPinyin)));menu.addItem(item("导出运行验收快照",#selector(captureEvidence)));menu.addItem(item("验收：90 秒后提醒",#selector(testReminder))) }
+    }
+    var recentDesktopNoteID: UUID? {
+        store.notes.last(where: { !$0.archived && controllers[$0.id] != nil })?.id
     }
     @objc func focusNote(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
-        if hidden { toggleVisibility() }
-        controllers[id]?.show(focus: true)
+        revealDesktopNote(id)
     }
 
     func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -234,7 +292,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func rebuildStatusMenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        let heading = NSMenuItem(title: "萝卜便签  ·  \(controllers.count) 张在桌面", action: nil, keyEquivalent: ""); menu.addItem(heading)
+        let label=controllers.count>1 ? "查看桌面便签（\(controllers.count) 张）…" : controllers.isEmpty ? "桌面暂无便签" : "前往桌面便签（1 张）"
+        let heading=item(label,#selector(openDesktopIndex))
+        heading.image=NSImage(systemSymbolName:"rectangle.grid.2x2",accessibilityDescription:nil)
+        heading.isEnabled = recentDesktopNoteID != nil
+        heading.toolTip = "打开桌面便签，选择要前往的纸条"
+        menu.addItem(heading)
+        if AppPreferences.defaults.bool(forKey:"dailyLimited") {menu.addItem(item("今日已接下 \(store.used)/\(dailyLimit) 张 · 查看明细…",#selector(showUsage)))}
+        if lastAbandoned != nil {menu.addItem(item("撤销上次放弃",#selector(undoAbandon)))}
         menu.addItem(item("新建便签", #selector(createNote(_:)), key: "n"))
         menu.addItem(item("随机纸张新建",#selector(createRandomNote)))
         let sub = NSMenu()
@@ -242,11 +307,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let preset = NSMenuItem(title: "按比例新建", action: nil, keyEquivalent: ""); preset.submenu = sub; menu.addItem(preset)
         menu.addItem(.separator())
         menu.addItem(item(hidden ? "显示全部便签" : "隐藏全部便签", #selector(toggleVisibility), key: "H"))
+        addGatherCommands(to:menu)
+        if gatherUndo != nil {menu.addItem(item("撤销集中",#selector(undoGather)))}
         menu.addItem(item("找回屏幕外便签", #selector(rescue)))
         let notesItem = NSMenuItem(title: "编辑一张便签", action: nil, keyEquivalent: "")
         let notesMenu = NSMenu(); notesMenu.identifier = NSUserInterfaceItemIdentifier("notes"); notesMenu.delegate = self
         notesItem.submenu = notesMenu; menu.addItem(notesItem)
-        menu.addItem(item("番茄伙伴…",#selector(showFocus),key:"P"))
+        addFocusMenu(to:menu)
         menu.addItem(item("归档…", #selector(showArchive), key: "A"))
         let undo = item("撤销上次归档", #selector(undoArchive)); undo.isEnabled = lastArchived != nil; menu.addItem(undo)
         let tearUndo=item("撤销上次撕纸",#selector(undoTear));tearUndo.isEnabled=store.canUndoTear;menu.addItem(tearUndo)
@@ -256,6 +323,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if store.saveError != nil { menu.addItem(item("保存失败：重试保存", #selector(retrySave))); menu.addItem(item("导出应急副本…", #selector(emergencyExport))) }
         menu.addItem(.separator()); menu.addItem(item("退出萝卜便签", #selector(quit), key: "q"))
         menu.autoenablesItems = false
+    }
+    @objc func testPinyin() {
+        guard RuntimeEvidence.folder != nil,let c=recentDesktopNoteID.flatMap({controllers[$0]}) else{return}
+        c.show(focus:true)
+        guard let context=c.editor.inputContext,let id=context.keyboardInputSources?.first(where:{$0.contains("SCIM.ITABC")}) else{return}
+        let original=context.selectedKeyboardInputSource
+        context.selectedKeyboardInputSource=id
+        DispatchQueue.main.asyncAfter(deadline:.now()+45){context.selectedKeyboardInputSource=original}
     }
     @objc func testReminder() {
         guard RuntimeEvidence.folder != nil else { return }
@@ -267,26 +342,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func captureEvidence() { RuntimeEvidence.capture(self) }
     @objc func refreshTime() {
         controllers.values.forEach { $0.refreshTime() }
+        updateCat();if store.days[store.dayKey]==nil && !store.blocked {store.changed(immediate:true)}
         scheduler.refreshLatest()
     }
     @objc func appearanceChanged() {
         if !physics.enabled { physics.stop() }
-        shortcut.update();controllers.values.forEach { $0.apply() }
+        shortcut.update();controllers.values.forEach { $0.apply() };updateCat()
     }
-    @objc func showFocus() {
-        if focusWindow==nil {
-            let c=controllers.values.first(where:{$0.window?.isKeyWindow==true})
-            if focus.state.frame==nil,let c { _=focus.change{$0.color=c.note.color;$0.material=c.note.paperStyle} }
-            focusWindow=FocusWindow(focus:focus,near:c?.window?.frame,settings:{ [weak self] in self?.showFocusSettings() })
-        }
-        focusWindow?.show()
-    }
-    func showFocusSettings() { inspector("focusSettings",title:"番茄伙伴与学习名单",view:FocusSettingsView(focus:focus),width:490,height:570) }
     func tear(_ id: UUID) {
         guard let c=controllers[id],store.tear(id) else { controllers[id]?.corner.cancel(); return }
         let frame=c.window?.frame ?? c.note.frame
         controllers.removeValue(forKey:id)
-        RuntimeEvidence.event(c,"committed");PaperSound.play()
+        updateCat();RuntimeEvidence.event(c,"committed");PaperSound.play()
         c.animateTear {}
         toast?.close(); toast=UndoToast(frame:frame) { [weak self] in self?.undoTear() }
     }
@@ -317,7 +384,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func setupMenus() {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName: "carrot", accessibilityDescription: "萝卜便签")
+        let logo=Bundle.main.url(forResource:"MenuRadish",withExtension:"png").flatMap(NSImage.init(contentsOf:))
+        logo?.size=NSSize(width:21,height:21)
+        status.button?.image = logo ?? NSImage(systemSymbolName:"carrot",accessibilityDescription:"萝卜便签")
+        status.button?.setAccessibilityLabel("萝卜便签")
         status.button?.image?.isTemplate = true; status.button?.toolTip = "萝卜便签"
         let statusMenu = NSMenu(); statusMenu.delegate = self; status.menu = statusMenu
         rebuildStatusMenu(statusMenu)
@@ -338,13 +408,15 @@ struct ArchiveView: View {
     @ObservedObject var store: NoteStore
     var restore: (UUID) -> Void
     @State var search = ""
-    var archived: [Note] { store.notes.filter { $0.archived && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search)) }.sorted { $0.updatedAt > $1.updatedAt } }
+    @State private var selectedCategory:NoteCategory?
+    var archived: [Note] { store.notes.filter { $0.archived && $0.activeTask && NoteCategory.matches($0,category:selectedCategory,search:search) }.sorted { $0.updatedAt > $1.updatedAt } }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) { Text("收好的纸条").font(.system(size: 25, weight: .medium, design: .rounded)); Text("想起哪一张，就把它放回桌面。").foregroundStyle(.secondary).font(.system(size: 12)) }
             TextField("找一段文字", text: $search).textFieldStyle(.roundedBorder)
+            CategoryFilter(selection:$selectedCategory)
             if archived.isEmpty {
-                Spacer(); Text(search.isEmpty ? "还没有收起的便签" : "没有找到这段文字").foregroundStyle(.secondary).frame(maxWidth: .infinity); Spacer()
+                Spacer(); Text(selectedCategory != nil ? "这个分类里没有符合条件的便签" : search.isEmpty ? "还没有收起的便签" : "没有找到这段文字").foregroundStyle(.secondary).frame(maxWidth: .infinity); Spacer()
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
@@ -353,7 +425,10 @@ struct ArchiveView: View {
                                 RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: (Paper(rawValue: n.color) ?? .cream).color)).frame(width: 6)
                                 VStack(alignment: .leading, spacing: 7) {
                                     Text(n.text.isEmpty ? "空白便签" : n.text).lineLimit(4).font(.system(size: 14))
-                                    Text(n.completed ? "✓ 已完成" : (n.reminderEnabled && n.dueAt != nil ? "未完成 · 收起后仍提醒" : "未完成")).font(.caption).foregroundStyle(.secondary)
+                                    HStack {
+                                        CategoryMenu(note:n,store:store)
+                                        Text(n.reminderEnabled && n.dueAt != nil ? "收起后仍提醒" : "未完成").font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 Button("放回桌面") { restore(n.id) }.buttonStyle(.borderless)
                             }.padding(13).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))

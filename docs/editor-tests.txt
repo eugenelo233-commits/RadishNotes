@@ -1,0 +1,201 @@
+PASS 1: NSTextView inserts task below untouched title
+PASS 2: List conversion registers native undo
+PASS 3: Undo restores original text
+PASS 4: Redo restores task
+PASS 5: Native Return continues checklist
+PASS 6: Second Return exits empty item
+PASS 7: Undo restores exited list item
+PASS 8: Checkbox toggle preserves text and cursor
+PASS 9: Title keeps normal font size
+PASS 10: List body renders three points smaller
+PASS 11: Checked task renders subtle strikethrough
+PASS 12: Native undo removes checkbox state and strike
+PASS 13: Checkbox hit target matches actual laid-out glyph
+PASS 14: Body text is not a checkbox hit target
+PASS 15: Wrapped list items use hanging indent
+PASS 16: List command does not interrupt marked composition (synthetic IME state)
+PASS 17: Removing list restores normal text size
+PASS 18: Actual keyDown route maps Shift Return to default bullet
+PASS 19: Undo reverses Shift Return in one action
+PASS 20: Redo restores preferred list newline
+PASS 21: Changed preference takes effect without recreating editor: ordered
+PASS 22: Changed preference takes effect without recreating editor: task
+PASS 23: Plain Return continues current type despite task preference
+PASS 24: Plain Return still exits empty item
+PASS 25: Empty existing item moves caret after marker without duplicate prefix
+PASS 26: Existing installs default to current desktop only
+PASS 27: All-desktop setting joins Spaces without moving on activation
+PASS 28: All-desktop mode preserves desktop level and full-screen opt-out
+PASS 29: Desktop setting preserves editor, selection and frame
+PASS 30: Turning off removes all-Spaces policy immediately
+PASS 31: Pinning remains independent from cross-desktop setting
+PASS 32: Menu count is an enabled locate action
+PASS 33: Locator ignores archived notes
+PASS 34: Locator chooses most recently ordered desktop note
+PASS 35: Multiple notes open the desktop index from the count command
+PASS 36: Locate action restores hidden notes and shows target
+PASS 37: Locate action preserves target geometry and text
+PASS 38: Empty desktop count is disabled without creating a note
+ALL 38 EDITOR CHECKS PASSED
+PASS 39: Maximum font and animal crown increase the editable minimum
+PASS 40: Time badge leaves a full large-font writing line
+PASS 41: Narrow to tall resizing keeps native editor and text
+PASS 42: Realistic mode cannot start collisions
+PASS 43: Only animal mode enables collision solver
+ALL 43 WINDOW AND EDITOR CHECKS PASSED
+PASS 44: Only one resident cat appears across three papers
+PASS 45: A carrier returning to the original host makes the resident visible again
+PASS 46: Hover on an unoccupied paper leaves the cat at home
+Trip order (zero-based) [1, 2, 0]
+PASS 47: Independent trips visit each paper and return to the first
+PASS 48: Showing hidden windows immediately restores one cat
+PASS 49: Reduced motion stops travel scheduling
+PASS 50: Disabling the companion removes it everywhere
+FINAL 50 WINDOW AND EDITOR CHECKS PASSED
+PASS 51: Fall shows fear and grips an actual lower paper edge before settling, offset 35.0
+PASS 52: Only an unreachable initial path exits below and re-enters from the screen top
+PASS 53: Fall shows fear and grips an actual lower paper edge before settling, offset 660.0
+PASS 54: Only an unreachable initial path exits below and re-enters from the screen top
+PASS 55: Empty desktop cannot support a hanging cat
+PASS 56: Contact is tied to a particular sheet
+PASS 57: Removing the supporting paper releases the hanging cat
+FINAL 57 REGRESSION CHECKS PASSED
+PASS 58: Transparent driver portrait for 鼠
+PASS 59: Transparent driver portrait for 牛
+PASS 60: Transparent driver portrait for 虎
+PASS 61: Transparent driver portrait for 兔
+PASS 62: Transparent driver portrait for 龙
+PASS 63: Transparent driver portrait for 蛇
+PASS 64: Transparent driver portrait for 马
+PASS 65: Transparent driver portrait for 羊
+PASS 66: Transparent driver portrait for 猴
+PASS 67: Transparent driver portrait for 鸡
+PASS 68: Transparent driver portrait for 狗
+PASS 69: Transparent driver portrait for 猪
+PASS 70: Awake, blinking and scared portraits for 布偶猫
+PASS 71: Awake, blinking and scared portraits for 大橘
+PASS 72: Awake, blinking and scared portraits for 银渐层
+PASS 73: Fear overrides blink and releases on contact
+PASS 74: Mirror keeps the correct paw on either edge
+PASS 75: Driver and bumper clear the editor at (216.0, 152.0)
+PASS 76: Draggable head and list button are separate at (216.0, 152.0)
+PASS 77: Deadline and bumper message do not overlap at (216.0, 152.0)
+PASS 78: Driver and bumper clear the editor at (345.0, 164.0)
+PASS 79: Draggable head and list button are separate at (345.0, 164.0)
+PASS 80: Deadline and bumper message do not overlap at (345.0, 164.0)
+PASS 81: Driver and bumper clear the editor at (216.0, 372.0)
+PASS 82: Draggable head and list button are separate at (216.0, 372.0)
+PASS 83: Deadline and bumper message do not overlap at (216.0, 372.0)
+PASS 84: Cut corner exposes the desk without cutting into the writing area
+PASS 85: During peel, move instructions to the right and hide deadline
+PASS 86: Cancel restores deadline and normal footer
+PASS 87: Round-trip style change retains the same native editor, text and selection
+PASS 88: Changing finish leaves window geometry, paper color and grain seed alone
+FINAL 88 EDITOR AND MATERIAL CHECKS PASSED
+PASS 89: Five transparent portraits for 鼠
+PASS 90: Off-duty side-eye becomes a smile on approach for 0
+PASS 91: Visit overlays the clock without pausing deadline for 0
+PASS 92: Five transparent portraits for 牛
+PASS 93: Off-duty side-eye becomes a smile on approach for 1
+PASS 94: Visit overlays the clock without pausing deadline for 1
+PASS 95: Five transparent portraits for 虎
+PASS 96: Off-duty side-eye becomes a smile on approach for 2
+PASS 97: Visit overlays the clock without pausing deadline for 2
+PASS 98: Five transparent portraits for 兔
+PASS 99: Off-duty side-eye becomes a smile on approach for 3
+PASS 100: Visit overlays the clock without pausing deadline for 3
+PASS 101: Five transparent portraits for 龙
+PASS 102: Off-duty side-eye becomes a smile on approach for 4
+PASS 103: Visit overlays the clock without pausing deadline for 4
+PASS 104: Five transparent portraits for 蛇
+PASS 105: Off-duty side-eye becomes a smile on approach for 5
+PASS 106: Visit overlays the clock without pausing deadline for 5
+PASS 107: Five transparent portraits for 马
+PASS 108: Off-duty side-eye becomes a smile on approach for 6
+PASS 109: Visit overlays the clock without pausing deadline for 6
+PASS 110: Five transparent portraits for 羊
+PASS 111: Off-duty side-eye becomes a smile on approach for 7
+PASS 112: Visit overlays the clock without pausing deadline for 7
+PASS 113: Five transparent portraits for 猴
+PASS 114: Off-duty side-eye becomes a smile on approach for 8
+PASS 115: Visit overlays the clock without pausing deadline for 8
+PASS 116: Five transparent portraits for 鸡
+PASS 117: Off-duty side-eye becomes a smile on approach for 9
+PASS 118: Visit overlays the clock without pausing deadline for 9
+PASS 119: Five transparent portraits for 狗
+PASS 120: Off-duty side-eye becomes a smile on approach for 10
+PASS 121: Visit overlays the clock without pausing deadline for 10
+PASS 122: Five transparent portraits for 猪
+PASS 123: Off-duty side-eye becomes a smile on approach for 11
+PASS 124: Visit overlays the clock without pausing deadline for 11
+PASS 125: No repeated expression image or quip across the twelve
+PASS 126: Clock boundary 10801s has the correct state and leaves the source note unchanged
+PASS 127: Clock boundary 10800s has the correct state and leaves the source note unchanged
+PASS 128: Clock boundary 1801s has the correct state and leaves the source note unchanged
+PASS 129: Clock boundary 1800s has the correct state and leaves the source note unchanged
+PASS 130: Clock boundary 1s has the correct state and leaves the source note unchanged
+PASS 131: Clock boundary 0s has the correct state and leaves the source note unchanged
+PASS 132: Clock boundary -1s has the correct state and leaves the source note unchanged
+PASS 133: Completion clears even a pending cat reply
+PASS 134: Reopening reevaluates original deadline
+PASS 135: Moving the deadline away restores the side-eye
+PASS 136: Cat stays clear of the writing area and controls at (216.0, 152.0)
+PASS 137: All 60 lines fit the bumper at (216.0, 152.0)
+PASS 138: Cat stays clear of the writing area and controls at (345.0, 164.0)
+PASS 139: All 60 lines fit the bumper at (345.0, 164.0)
+PASS 140: Cat stays clear of the writing area and controls at (216.0, 372.0)
+PASS 141: All 60 lines fit the bumper at (216.0, 372.0)
+FINAL 141 EDITOR, MATERIAL AND EXPRESSION CHECKS PASSED
+PASS 142: The deadline lens changes monotonically from green to yellow to red
+PASS 143: Paw reaction cannot reset clock or lamp
+PASS 144: Completion switches off deadline signal
+PASS 145: Collision lights up an undated driver's lamp
+PASS 146: The longest duration uses a three-digit minute display
+PASS 147: Narrowest paper ribbon clears cat, text, corner and resize handle
+PASS 148: Distinct control targets on paper
+PASS 149: Narrowest zodiac ribbon clears cat, text, corner and resize handle
+PASS 150: Distinct control targets on zodiac
+PASS 151: Changing style in focus keeps owner, editor and text
+PASS 152: A list warning exposes the per-round exception action
+PASS 153: A real focus.json reload keeps a paused timer on its note
+PASS 154: Stopping restores the date and removes the accent
+PASS 155: Custom focus has separate fields for minutes and rounds
+PASS 156: Native custom plan validates 1 × 1
+PASS 157: Native custom plan validates 120 × 99
+PASS 158: Native custom plan validates 15 × 6
+PASS 159: Native custom plan validates  × 2
+PASS 160: Native custom plan validates 30 × 0
+PASS 161: Native custom plan validates 3 × -5
+PASS 162: Native custom plan validates 2.5 × 4
+PASS 163: Native custom plan validates 121 × 1
+PASS 164: Native custom plan validates 30 × 100
+PASS 165: Either stepper updates its corresponding field
+PASS 166: Custom dialog starts with the minute field, then tab selects rounds
+PASS 167: A 15-minute custom default cannot replace or add to the four 25-minute presets
+PASS 168: Quick menu starts 1 rounds with one command
+PASS 169: Quick menu starts 2 rounds with one command
+PASS 170: Quick menu starts 3 rounds with one command
+PASS 171: Quick menu starts 4 rounds with one command
+PASS 172: Custom duration and count reach the correct task
+PASS 173: Recount retains custom plan length and current index
+PASS 174: Sleep suspends and reload preserves the work plan
+PASS 175: Resuming a plan reinstates contrast
+PASS 176: Automatic rest restores normal paper and retains an attached blue clock
+PASS 177: Menu bar shows round number and offers to skip the current break
+PASS 178: A suspended rest survives a disk reload with its plan
+PASS 179: Skip rest begins the next custom round
+PASS 180: History cleanup retains an active plan independently of work records
+PASS 181: Restoring brightness leaves the notes, positions and editor identities unchanged
+PASS 182: Gather binds the screen identifier and name at menu open
+PASS 183: List each connected display as an explicit destination
+PASS 184: Category action updates the paper while preserving text, editor, selection and stock
+PASS 185: Category submenu marks the current choice
+PASS 186: Space recovery moves the existing paper and selection into a fresh host
+PASS 187: Space recovery retains the editor undo manager and pin
+PASS 188: Gather keeps a group that already fits at its exact original location
+PASS 189: Translate group without shuffling offsets across an above-left display
+PASS 190: Oversized groups wrap and stagger without shrinking usable papers
+PASS 191: System resize completion during a gather cannot overwrite the intended home
+PASS 192: Recovery uses the selected destination instead of the system fallback frame
+PASS 193: A failed layout write leaves previous windows and saved note fields in place
+FINAL 193 NATIVE WINDOW AND EXPRESSION CHECKS PASSED
