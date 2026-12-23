@@ -1,6 +1,9 @@
 import Foundation
 
 enum AppPreferences {
+    static var zodiac: Bool { defaults.string(forKey:"desktopStyle") == "zodiac" }
+    static var notesOnAllDesktops: Bool { defaults.bool(forKey:"notesOnAllDesktops") }
+    static var shiftReturnListKind: ListKind { Lists.shortcutKind(defaults.string(forKey:"shiftReturnListKind")) }
     // UI acceptance runs never change the user's real preferences.
     static let defaults: UserDefaults = {
         if let path=ProcessInfo.processInfo.environment["RADISH_DATA_DIR"] {

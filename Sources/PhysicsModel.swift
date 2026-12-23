@@ -44,6 +44,9 @@ struct PaperPhysicsWorld {
     var bodies:[PaperBody]
     var tuning:PaperMotionTuning
     var dragged:UUID?
+    var zodiac=false
+    private var actor:UUID?
+    private var partner:UUID?
     var target:CGPoint?
     var preexistingOverlaps=Set<PaperPair>()
     private(set) var collisionCount=0
@@ -53,7 +56,7 @@ struct PaperPhysicsWorld {
             if bodies[i].frame.intersects(bodies[j].frame) { preexistingOverlaps.insert(PaperPair(bodies[i].id,bodies[j].id)) }
         } }
     }
-    mutating func begin(_ id:UUID,target:CGPoint) { dragged=id;self.target=target;if let i=bodies.firstIndex(where:{$0.id==id}) { bodies[i].active=true } }
+    mutating func begin(_ id:UUID,target:CGPoint) { dragged=id;actor=id;partner=nil;self.target=target;if let i=bodies.firstIndex(where:{$0.id==id}) { bodies[i].active=true } }
     mutating func release(velocity:CGPoint) {
         if let i=bodies.firstIndex(where:{$0.id==dragged}) {
             // Release direction comes from the hand, not the lagging spring. Stopping
@@ -67,13 +70,29 @@ struct PaperPhysicsWorld {
     }
     var moving:Bool { dragged != nil || bodies.contains{$0.active} }
     mutating func advance(_ elapsed:Double,screens:[CGRect]) {
+        guard elapsed > 0 else { return }
         let duration=min(max(elapsed,0),0.05);let steps=max(1,Int(ceil(duration*120)));let dt=CGFloat(duration/Double(steps))
-        for _ in 0..<steps { step(dt,screens:screens) }
+        // The pointer target is sampled once per display tick. Spread that distance
+        // over the solver substeps so a 60 Hz drag produces the same impact as 120 Hz.
+        let origin=zodiac && dragged != nil ? bodies.first(where:{$0.id==dragged})?.frame.origin : nil
+        for frame in 1...steps {
+            var destination=target
+            if let origin,let target {
+                let t=CGFloat(frame)/CGFloat(steps)
+                destination=CGPoint(x:origin.x+(target.x-origin.x)*t,y:origin.y+(target.y-origin.y)*t)
+            }
+            step(dt,target:destination,screens:screens)
+        }
     }
-    private mutating func step(_ dt:CGFloat,screens:[CGRect]) {
+    private mutating func step(_ dt:CGFloat,target:CGPoint?,screens:[CGRect]) {
         for i in bodies.indices where bodies[i].active || bodies[i].id==dragged {
             if bodies[i].id==dragged,let target {
                 let dx=target.x-bodies[i].frame.minX;let dy=target.y-bodies[i].frame.minY
+                if zodiac {
+                    bodies[i].velocity=Self.clamp(CGPoint(x:dx/dt,y:dy/dt),to:tuning.maximumThrowSpeed)
+                    bodies[i].frame.origin=target
+                    continue
+                }
                 let omega=tuning.frequency
                 // Exact critically damped step: responsive even at low input rates,
                 // without numerical spring overshoot at the lightest setting.
@@ -99,30 +118,44 @@ struct PaperPhysicsWorld {
                 if bodies[i].frame.minY>maxY { bodies[i].frame.origin.y=maxY;bodies[i].velocity.y = -abs(bodies[i].velocity.y)*0.28 }
             }
         }
-        for i in bodies.indices { for j in bodies.indices where j>i {
-            let pair=PaperPair(bodies[i].id,bodies[j].id)
-            let overlap=bodies[i].frame.intersection(bodies[j].frame)
-            if overlap.isNull || overlap.width<=0 || overlap.height<=0 { preexistingOverlaps.remove(pair);continue }
-            // Opening the app or enabling this mode must never unpack the user's existing stack.
-            if preexistingOverlaps.contains(pair) || (!bodies[i].active && !bodies[j].active) { continue }
-            let horizontal=overlap.width<overlap.height
-            let sign:CGFloat = horizontal ? (bodies[i].frame.midX<bodies[j].frame.midX ? 1 : -1) : (bodies[i].frame.midY<bodies[j].frame.midY ? 1 : -1)
-            let normal=CGPoint(x:horizontal ? sign : 0,y:horizontal ? 0 : sign)
-            let inverseA:CGFloat=bodies[i].id==dragged ? 0.18 : 1/bodies[i].mass
-            let inverseB:CGFloat=bodies[j].id==dragged ? 0.18 : 1/bodies[j].mass
-            let correction=max(0,(horizontal ? overlap.width : overlap.height)-0.15)*0.9/(inverseA+inverseB)
-            bodies[i].frame.origin.x -= normal.x*correction*inverseA;bodies[i].frame.origin.y -= normal.y*correction*inverseA
-            bodies[j].frame.origin.x += normal.x*correction*inverseB;bodies[j].frame.origin.y += normal.y*correction*inverseB
-            let relative=(bodies[j].velocity.x-bodies[i].velocity.x)*normal.x+(bodies[j].velocity.y-bodies[i].velocity.y)*normal.y
-            if relative<0 {
-                let impulse = -(1+CGFloat(0.52))*relative/(inverseA+inverseB)
-                bodies[i].velocity.x -= normal.x*impulse*inverseA;bodies[i].velocity.y -= normal.y*impulse*inverseA
-                bodies[j].velocity.x += normal.x*impulse*inverseB;bodies[j].velocity.y += normal.y*impulse*inverseB
-                bodies[i].active=true;bodies[j].active=true;collisionCount += 1
+        if zodiac, let driver=bodies.firstIndex(where:{$0.id==actor}) {
+            for other in bodies.indices where other != driver && (partner == nil || partner == bodies[other].id) {
+                collide(driver, other)
             }
-        } }
-        for i in bodies.indices where bodies[i].id != dragged {
+        } else {
+            for i in bodies.indices {
+                for j in bodies.indices where j>i { collide(i,j) }
+            }
+        }
+        for i in bodies.indices where bodies[i].active && bodies[i].id != dragged {
             if hypot(bodies[i].velocity.x,bodies[i].velocity.y)<2 { bodies[i].velocity = .zero;bodies[i].active=false }
+        }
+    }
+    private mutating func collide(_ i:Int,_ j:Int) {
+        guard bodies[i].active || bodies[j].active else { return }
+        let pad:CGFloat=zodiac ? 8:0
+        let overlap=bodies[i].frame.insetBy(dx:pad,dy:pad).intersection(bodies[j].frame.insetBy(dx:pad,dy:pad))
+        if !preexistingOverlaps.isEmpty {
+            let pair=PaperPair(bodies[i].id,bodies[j].id)
+            if overlap.isNull { preexistingOverlaps.remove(pair) }
+            if preexistingOverlaps.contains(pair) { return }
+        }
+        guard !overlap.isNull, overlap.width>0, overlap.height>0 else { return }
+        if zodiac && partner==nil { partner=bodies[j].id;collisionCount += 1 }
+        let horizontal=overlap.width<overlap.height
+        let sign:CGFloat = horizontal ? (bodies[i].frame.midX<bodies[j].frame.midX ? 1 : -1) : (bodies[i].frame.midY<bodies[j].frame.midY ? 1 : -1)
+        let normal=CGPoint(x:horizontal ? sign : 0,y:horizontal ? 0 : sign)
+        let inverseA:CGFloat=bodies[i].id==dragged ? (zodiac ? 0:0.18) : 1/bodies[i].mass
+        let inverseB:CGFloat=bodies[j].id==dragged ? (zodiac ? 0:0.18) : 1/bodies[j].mass
+        let correction=max(0,(horizontal ? overlap.width : overlap.height)-0.15)*0.9/(inverseA+inverseB)
+        bodies[i].frame.origin.x -= normal.x*correction*inverseA;bodies[i].frame.origin.y -= normal.y*correction*inverseA
+        bodies[j].frame.origin.x += normal.x*correction*inverseB;bodies[j].frame.origin.y += normal.y*correction*inverseB
+        let relative=(bodies[j].velocity.x-bodies[i].velocity.x)*normal.x+(bodies[j].velocity.y-bodies[i].velocity.y)*normal.y
+        if relative<0 {
+            let impulse = -(1+CGFloat(0.52))*relative/(inverseA+inverseB)
+            bodies[i].velocity.x -= normal.x*impulse*inverseA;bodies[i].velocity.y -= normal.y*impulse*inverseA
+            bodies[j].velocity.x += normal.x*impulse*inverseB;bodies[j].velocity.y += normal.y*impulse*inverseB
+            bodies[i].active=true;bodies[j].active=true;if !zodiac {collisionCount += 1}
         }
     }
 }

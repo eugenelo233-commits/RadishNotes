@@ -38,7 +38,7 @@ enum RuntimeEvidence {
         let row:[String:Any] = ["event":event,"time":Date().timeIntervalSince1970,"running":focus.state.running,"warning":focus.warning,"remaining":focus.remaining,"tomatoes":focus.state.tomatoes,"phase":focus.state.phase.rawValue,"status":focus.status]
         if let data=try? JSONSerialization.data(withJSONObject:row,options:[.prettyPrinted,.sortedKeys]) {try? data.write(to:folder.appendingPathComponent("focus-"+event+".json"))}
         DispatchQueue.main.asyncAfter(deadline:.now()+0.15) {
-            if let app=NSApp.delegate as? AppDelegate,let view=app.focusWindow?.window?.contentView,let picture=image(view) {save(picture,name:"pet-"+event)}
+            if let app=NSApp.delegate as? AppDelegate,let id=app.focus.state.owner,let view=app.controllers[id]?.paper,let picture=image(view) {save(picture,name:"inline-"+event)}
         }
         Task {@MainActor in await notificationSnapshot("focus-notifications-"+event)}
     }
@@ -50,7 +50,7 @@ enum RuntimeEvidence {
         let sheet=NSImage(size:NSSize(width:CGFloat(columns)*cell.width,height:CGFloat(max(1,rows))*cell.height+50))
         let images=controllers.map{image($0.paper)}
         sheet.lockFocus();NSColor(hex:0xE9E5DD).setFill();NSRect(origin:.zero,size:sheet.size).fill()
-        ("萝卜便签 0.3.1 · 运行中窗口内容快照（隔离验收数据）" as NSString).draw(at:NSPoint(x:24,y:sheet.size.height-32),withAttributes:[.font:NSFont.systemFont(ofSize:16),.foregroundColor:NSColor.darkGray])
+        ("萝卜便签 0.4.2 · 运行中窗口内容快照（隔离验收数据）" as NSString).draw(at:NSPoint(x:24,y:sheet.size.height-32),withAttributes:[.font:NSFont.systemFont(ofSize:16),.foregroundColor:NSColor.darkGray])
         for (i,c) in controllers.enumerated() {
             guard let picture=images[i] else { continue }
             let x=CGFloat(i%columns)*cell.width+20;let top=sheet.size.height-65-CGFloat(i/columns)*cell.height
@@ -66,7 +66,7 @@ enum RuntimeEvidence {
             storage.enumerateAttribute(.font,in:NSRange(location:0,length:storage.length)){value,_,_ in if let font=value as? NSFont { fonts.insert(font.fontName) } }
             details.append(["id":c.id.uuidString,"fonts":fonts.sorted(),"level":c.window!.level.rawValue,"windowNumber":c.window!.windowNumber,"frame":NSStringFromRect(c.window!.frame),"marked":c.editor.hasMarkedText(),"selection":c.editor.selectedRange().description,"seed":String(c.note.textureSeed)])
         }
-        if let view=app.focusWindow?.window?.contentView,let picture=image(view) {save(picture,name:"pet-runtime")}
+        if let id=app.focus.state.owner,let view=app.controllers[id]?.paper,let picture=image(view) {save(picture,name:"inline-runtime")}
         let data=try? JSONSerialization.data(withJSONObject:["time":Date().timeIntervalSince1970,"fontRegistrationErrors":FontBook.registrationErrors,"windows":details,"globalShortcut":app.shortcut.status,"appearance":AppPreferences.defaults.string(forKey:"paperAppearance") ?? "realistic","physics":app.physics.enabled,"focusRunning":app.focus.state.running,"focusWarning":app.focus.warning,"focusRemaining":app.focus.remaining],options:[.prettyPrinted,.sortedKeys]);try? data?.write(to:folder.appendingPathComponent("runtime-details.json"))
         Task { @MainActor in
             let center=UNUserNotificationCenter.current();let settings=await center.notificationSettings();let pending=await center.pendingNotificationRequests();let delivered=await center.deliveredNotifications()
